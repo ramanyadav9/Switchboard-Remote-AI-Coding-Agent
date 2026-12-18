@@ -1,559 +1,250 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { Logo, LogoMark } from "@/components/logo";
+import { Icon, type IconName } from "@/components/icon";
+import { ButtonLink } from "@/components/ui/button";
+import { CodeBlock } from "@/components/code-block";
+import { GatewayIllustration } from "@/components/auth/gateway-illustration";
 
-const features = [
-  { icon: "chat", title: "AI Chat", desc: "Full conversation interface with streaming, thinking mode, and server-side history. Like ChatGPT, on your hardware." },
-  { icon: "graphic_eq", title: "Real-time STT", desc: "Dual engine: SenseVoice for live streaming at ~70ms, Whisper for batch accuracy across 99 languages." },
-  { icon: "code", title: "OpenAI-compatible API", desc: "Drop-in replacement. Change base_url and api_key — existing OpenAI SDK code works instantly." },
-  { icon: "vpn_key", title: "API Key Management", desc: "Per-key model access, rate limits, and STT configuration. Full usage tracking and analytics." },
-  { icon: "speed", title: "Built for Scale", desc: "300 concurrent users on a single GPU. Redis caching, connection pooling, prefix caching on vLLM." },
-  { icon: "lock", title: "Complete Privacy", desc: "Zero data leaves your server. No telemetry, no cloud routing. Your models, your data, your control." },
+const API_SNIPPET = `from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://your-server/v1",
+    api_key="sk-...",
+)
+
+reply = client.chat.completions.create(
+    model="your-model",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(reply.choices[0].message.content)`;
+
+const AGENT_SNIPPET = `pip install switchboard-agent
+switchboard-agent connect https://your-server --key sk-...
+switchboard-agent run --dir ~/projects/app`;
+
+const DIFF_SNIPPET = `- const total = items.reduce((a, b) => a + b.price, 0)
++ const total = items.reduce((a, b) => a + b.price * b.qty, 0)
+  return formatCurrency(total)`;
+
+const capabilities: { icon: IconName; title: string; desc: string }[] = [
+  { icon: "chat", title: "Chat", desc: "Streaming replies, visible reasoning, markdown and code, and history kept on your server." },
+  { icon: "terminal", title: "Coding agent", desc: "Reads, edits and runs code on machines you approve, with a diff for every change." },
+  { icon: "science", title: "Research", desc: "Searches the web, reads sources and writes a cited report you can export." },
+  { icon: "code", title: "OpenAI-compatible API", desc: "Point existing SDK code at your server by changing the base URL and key." },
+  { icon: "vpn_key", title: "Keys and usage", desc: "Per-key model access and rate limits, with request and token usage per day." },
+  { icon: "graphic_eq", title: "Speech-to-text", desc: "Live and batch transcription with SenseVoice and Whisper, when enabled on your server." },
 ];
 
-const stats = [
-  { value: "14B", label: "Parameter LLM" },
-  { value: "<70ms", label: "STT latency" },
-  { value: "300+", label: "Concurrent users" },
-  { value: "0", label: "Cloud dependencies" },
+const stack = [
+  { name: "Gateway", detail: "One public port. Routes the web app, API and websockets.", icon: "dns" as IconName },
+  { name: "Backend", detail: "Accounts, keys, conversations, agent sessions, research jobs.", icon: "hub" as IconName },
+  { name: "Your models", detail: "vLLM on your GPU, plus any providers you connect.", icon: "memory" as IconName },
+  { name: "Data", detail: "PostgreSQL and Redis on the same private network.", icon: "database" as IconName },
 ];
 
 export default function Landing() {
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* ── Nav ────────────────────────────────────────── */}
-      <header className="t-nav sticky top-0 z-50">
-        <div className="flex justify-between items-center h-14 px-6 max-w-[1200px] mx-auto">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div
-              className="w-7 h-7 rounded-md flex items-center justify-center text-white font-bold text-xs"
-              style={{ background: "var(--accent)" }}
-            >
-              S
-            </div>
-            <span className="text-[15px] font-semibold">Switchboard</span>
+    <div className="min-h-dvh bg-canvas text-fg">
+      {/* ── Nav ───────────────────────────────────────────── */}
+      <header className="t-nav sticky top-0 z-50 border-b-0 bg-[color-mix(in_srgb,var(--canvas)_82%,transparent)]">
+        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
+          <Link href="/" className="rounded-lg" aria-label="Switchboard home">
+            <Logo size={28} />
           </Link>
-          <nav className="hidden md:flex items-center gap-6 text-[13px]">
-            <a href="#features" className="t-link">Features</a>
-            <a href="#products" className="t-link">Products</a>
-            <a href="#architecture" className="t-link">Architecture</a>
+          <nav className="hidden items-center gap-1 text-[14px] md:flex" aria-label="Sections">
+            {[
+              ["#product", "Product"],
+              ["#agent", "Coding agent"],
+              ["#api", "API"],
+              ["#private", "Privacy"],
+            ].map(([href, label]) => (
+              <a key={href} href={href} className="rounded-full px-3.5 py-2 text-fg-2 transition-colors hover:bg-surface hover:text-fg">
+                {label}
+              </a>
+            ))}
           </nav>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <ThemeToggle />
-            <Link
-              href="/login"
-              className="t-link text-[13px] px-3 py-1.5 hidden sm:block"
-            >
-              Log in
-            </Link>
-            <Link
-              href="/signup"
-              className="t-btn text-[13px] px-4 py-1.5 rounded-md font-medium"
-            >
-              Get started
-            </Link>
+            <ButtonLink href="/login" variant="ghost" size="sm" className="sm:h-10 sm:px-4 sm:text-sm">Sign in</ButtonLink>
+            <ButtonLink href="/signup" variant="primary" size="sm" className="sm:h-10 sm:px-4 sm:text-sm">Get started</ButtonLink>
           </div>
         </div>
       </header>
 
-      <main className="flex-grow">
-        {/* ── Hero ──────────────────────────────────────── */}
-        <section className="pt-24 lg:pt-32 pb-16 px-6">
-          <div className="max-w-3xl mx-auto text-center">
-            <div
-              className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[12px] mb-8"
-              style={{ border: "1px solid var(--border)", color: "var(--fg-secondary)" }}
-            >
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--success)" }} />
-              Self-hosted AI Gateway
+      <main>
+        {/* ── Hero ────────────────────────────────────────── */}
+        <section className="px-5 pb-16 pt-10 sm:px-8 lg:pb-24 lg:pt-16">
+          <div className="mx-auto grid max-w-[1200px] items-center gap-12 lg:grid-cols-[1fr_1.05fr]">
+            <div>
+              <h1 className="max-w-[14ch] text-[42px] font-semibold leading-[1.04] tracking-[-0.03em] text-fg sm:text-[56px] lg:text-[64px]">
+                Your AI workspace, on your own hardware.
+              </h1>
+              <p className="mt-6 max-w-[54ch] text-[17px] leading-relaxed text-fg-2">
+                Switchboard runs your models on your own GPU and gives your team a chat workspace, a coding agent
+                that works on their machines, cited research and an OpenAI-compatible API. Conversations and code are stored on your servers.
+              </p>
+              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+                <ButtonLink href="/chat" variant="primary" size="lg" icon="chat">Start chatting</ButtonLink>
+                <ButtonLink href="/dashboard" variant="secondary" size="lg" icon="terminal">API dashboard</ButtonLink>
+              </div>
+              <ul className="mt-10 flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-fg-3">
+                {["Self-hosted", "Works with the OpenAI SDK", "Bring your own provider keys"].map((t) => (
+                  <li key={t} className="inline-flex items-center gap-2">
+                    <Icon name="check" size={15} className="text-fg" />
+                    {t}
+                  </li>
+                ))}
+              </ul>
             </div>
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.08] mb-6">
-              Your AI infrastructure,{" "}
-              <span style={{ color: "var(--accent)" }}>under your control</span>
-            </h1>
-            <p
-              className="text-lg leading-relaxed mb-10 max-w-2xl mx-auto"
-              style={{ color: "var(--fg-secondary)" }}
-            >
-              Run AI chat, speech recognition, and a developer API on your own
-              GPU. Full OpenAI compatibility. Zero data leaves your server.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <Link
-                href="/chat"
-                className="t-btn px-6 py-2.5 rounded-md text-sm font-medium flex items-center justify-center gap-2"
-              >
-                <span className="material-symbols-outlined text-[18px]">chat</span>
-                Start chatting
-              </Link>
-              <Link
-                href="/dashboard"
-                className="t-btn-ghost px-6 py-2.5 rounded-md text-sm font-medium flex items-center justify-center gap-2"
-              >
-                <span className="material-symbols-outlined text-[18px]">terminal</span>
-                API Dashboard
-              </Link>
-            </div>
-          </div>
 
-          {/* Chat preview */}
-          <div className="mt-16 max-w-2xl mx-auto">
-            <div className="t-card rounded-xl overflow-hidden">
-              <div
-                className="flex items-center px-4 py-2 border-b"
-                style={{ borderColor: "var(--surface-border)", background: "var(--bg-muted)" }}
-              >
-                <div className="flex gap-1.5">
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--bg-emphasis)" }} />
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--bg-emphasis)" }} />
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--bg-emphasis)" }} />
-                </div>
-                <span
-                  className="mx-auto font-[family-name:var(--font-mono)] text-[11px]"
-                  style={{ color: "var(--fg-muted)" }}
-                >
-                  Switchboard Chat
-                </span>
-              </div>
-              <div className="p-5 space-y-4">
-                <div className="flex justify-end">
-                  <div
-                    className="px-4 py-2.5 rounded-2xl rounded-br-sm text-sm text-white max-w-[80%]"
-                    style={{ background: "var(--accent)" }}
-                  >
-                    Explain how Kubernetes handles pod scheduling
-                  </div>
-                </div>
-                <div className="flex justify-start">
-                  <div className="max-w-[85%]">
-                    <div className="flex items-center gap-2 mb-1.5">
-                      <div
-                        className="w-5 h-5 rounded flex items-center justify-center"
-                        style={{ background: "var(--accent-subtle)" }}
-                      >
-                        <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--accent)" }}>
-                          smart_toy
-                        </span>
-                      </div>
-                      <span className="text-[11px]" style={{ color: "var(--fg-muted)" }}>Switchboard</span>
-                    </div>
-                    <div
-                      className="px-4 py-3 rounded-2xl text-sm leading-relaxed"
-                      style={{ background: "var(--bg-muted)", color: "var(--fg-secondary)" }}
-                    >
-                      The Kubernetes scheduler assigns pods to nodes through a{" "}
-                      <span style={{ color: "var(--accent)" }}>filtering</span> and{" "}
-                      <span style={{ color: "var(--accent)" }}>scoring</span> process.
-                      First, it filters nodes that don&apos;t meet requirements
-                      (CPU, memory, taints). Then scores remaining nodes for
-                      resource balance and affinity rules...
-                      <span
-                        className="inline-block w-1.5 h-4 ml-0.5 animate-pulse rounded-sm"
-                        style={{ background: "var(--accent)" }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
+            <div data-theme="dark" className="relative overflow-hidden rounded-[32px] border border-[#1f1f22] bg-[#060607] p-4 shadow-lg sm:p-8">
+              <GatewayIllustration className="w-full" />
             </div>
           </div>
         </section>
 
-        {/* ── Stats ─────────────────────────────────────── */}
-        <section className="py-10 border-y" style={{ borderColor: "var(--border)" }}>
-          <div className="max-w-[1200px] mx-auto px-6 grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-            {stats.map((s) => (
-              <div key={s.label}>
-                <div
-                  className="text-2xl font-bold font-[family-name:var(--font-mono)]"
-                  style={{ color: "var(--accent)" }}
-                >
-                  {s.value}
-                </div>
-                <div className="text-[12px] mt-1" style={{ color: "var(--fg-muted)" }}>
-                  {s.label}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* ── Features ──────────────────────────────────── */}
-        <section id="features" className="py-20 px-6">
-          <div className="max-w-[1200px] mx-auto">
-            <div className="text-center mb-14">
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-3">
-                Built for production
-              </h2>
-              <p style={{ color: "var(--fg-secondary)" }} className="max-w-xl mx-auto">
-                Everything to run AI inference at scale, without cloud lock-in.
+        {/* ── Product ─────────────────────────────────────── */}
+        <section id="product" className="scroll-mt-20 px-5 py-16 sm:px-8 lg:py-24">
+          <div className="mx-auto max-w-[1200px]">
+            <div className="max-w-[640px]">
+              <h2 className="text-[32px] font-semibold leading-tight tracking-tight sm:text-[40px]">One gateway, every way you use AI.</h2>
+              <p className="mt-4 text-[16px] leading-relaxed text-fg-3">
+                People chat and research in the browser. Developers call the same models through the API. The coding
+                agent works where the code lives.
               </p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {features.map((f) => (
-                <div key={f.title} className="t-card rounded-xl p-6">
-                  <div
-                    className="w-10 h-10 rounded-lg flex items-center justify-center mb-4"
-                    style={{ background: "var(--accent-subtle)" }}
-                  >
-                    <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--accent)" }}>
-                      {f.icon}
-                    </span>
+            <div className="mt-12 grid gap-px overflow-hidden rounded-3xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+              {capabilities.map((c) => (
+                <div key={c.title} className="bg-surface p-7">
+                  <div className="grid h-10 w-10 place-items-center rounded-xl border border-line bg-surface-2 text-fg-2">
+                    <Icon name={c.icon} size={18} />
                   </div>
-                  <h3 className="font-semibold mb-2">{f.title}</h3>
-                  <p className="text-[13px] leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-                    {f.desc}
-                  </p>
+                  <h3 className="mt-5 text-[16px] font-semibold text-fg">{c.title}</h3>
+                  <p className="mt-2 text-[14px] leading-relaxed text-fg-3">{c.desc}</p>
                 </div>
               ))}
             </div>
           </div>
         </section>
 
-        {/* ── Products ──────────────────────────────────── */}
-        <div id="products">
-          {/* Chat */}
-          <section className="py-20 px-6 border-t" style={{ borderColor: "var(--border)" }}>
-            <div className="max-w-[1200px] mx-auto flex flex-col lg:flex-row items-center gap-16">
-              <div className="flex-1">
-                <div
-                  className="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider uppercase mb-3"
-                  style={{ color: "var(--accent)" }}
-                >
-                  AI Chat
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-4">
-                  Like ChatGPT, but yours
-                </h2>
-                <p className="mb-6 leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-                  Full conversation interface with streaming responses, thinking
-                  mode, and auto-generated titles. Server-side history with Redis
-                  caching means instant context recall.
-                </p>
-                <ul className="space-y-2.5 text-sm">
-                  {[
-                    "SSE streaming with <think> tag support",
-                    "Server-side conversation history",
-                    "Redis session cache (30min TTL)",
-                    "Stop generation mid-response",
-                    "Code blocks with syntax highlighting",
-                    "Auto-title from first message",
-                  ].map((item) => (
-                    <li key={item} className="flex items-center gap-2" style={{ color: "var(--fg-secondary)" }}>
-                      <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--success)" }}>
-                        check
-                      </span>
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-                <Link
-                  href="/chat"
-                  className="t-btn inline-flex items-center gap-2 mt-8 px-5 py-2 rounded-md text-sm font-medium"
-                >
-                  Try Chat
-                  <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-                </Link>
-              </div>
-              <div className="flex-1 w-full max-w-md">
-                <div className="t-card rounded-xl p-5 space-y-3">
-                  <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--fg-muted)" }}>
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--success)" }} />
-                    <span className="font-[family-name:var(--font-mono)]">Connected &middot; SSE</span>
-                  </div>
-                  <div className="t-code rounded-lg p-3 font-[family-name:var(--font-mono)] text-[12px] space-y-1">
+        {/* ── Coding agent ────────────────────────────────── */}
+        <section id="agent" className="scroll-mt-20 px-5 py-16 sm:px-8 lg:py-24">
+          <div className="mx-auto grid max-w-[1200px] items-start gap-12 rounded-[32px] border border-line bg-panel p-6 shadow-panel sm:p-10 lg:grid-cols-[0.9fr_1.1fr] lg:p-14">
+            <div>
+              <h2 className="text-[32px] font-semibold leading-tight tracking-tight sm:text-[40px]">An agent that works on your machines.</h2>
+              <p className="mt-4 max-w-[48ch] text-[16px] leading-relaxed text-fg-3">
+                Install a small agent on a laptop, dev box or server. The model gets file and shell tools that run
+                there, and you see every step in the browser.
+              </p>
+              <ol className="mt-10 space-y-6">
+                {[
+                  ["Install and connect", "One command on Linux, macOS or Windows. The agent dials out to your gateway."],
+                  ["Approve the device", "Nothing runs until you approve it. Choose Auto, Manual or Read-only per chat."],
+                  ["Review every change", "Commands and edits appear as they happen, with diffs and a live file tree."],
+                ].map(([t, d], i) => (
+                  <li key={t} className="flex gap-4">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary text-[14px] font-semibold text-on-primary">
+                      {i + 1}
+                    </span>
                     <div>
-                      <span style={{ color: "var(--fg-muted)" }}>data:</span>{" "}
-                      <span style={{ color: "var(--accent)" }}>{`{"type":"token","content":"The"}`}</span>
+                      <h3 className="text-[16px] font-semibold text-fg">{t}</h3>
+                      <p className="mt-1 text-[14px] leading-relaxed text-fg-3">{d}</p>
                     </div>
-                    <div>
-                      <span style={{ color: "var(--fg-muted)" }}>data:</span>{" "}
-                      <span style={{ color: "var(--accent)" }}>{`{"type":"token","content":" answer"}`}</span>
-                    </div>
-                    <div>
-                      <span style={{ color: "var(--fg-muted)" }}>data:</span>{" "}
-                      <span style={{ color: "var(--accent)" }}>{`{"type":"token","content":" is"}`}</span>
-                    </div>
-                    <div>
-                      <span style={{ color: "var(--fg-muted)" }}>data:</span>{" "}
-                      <span style={{ color: "var(--accent)" }}>{`{"type":"done","usage":{...}}`}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                  </li>
+                ))}
+              </ol>
             </div>
-          </section>
-
-          {/* API */}
-          <section className="py-20 px-6 border-t" style={{ borderColor: "var(--border)" }}>
-            <div className="max-w-[1200px] mx-auto flex flex-col lg:flex-row-reverse items-center gap-16">
-              <div className="flex-1">
-                <div
-                  className="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider uppercase mb-3"
-                  style={{ color: "var(--syn-fn)" }}
-                >
-                  API Platform
+            <div className="min-w-0">
+              <CodeBlock code={AGENT_SNIPPET} lang="bash" title="Terminal" lineNumbers={false} className="!mt-0" />
+              <div className="mt-4 rounded-2xl border border-line bg-surface p-4 shadow-xs">
+                <div className="flex items-center gap-2.5 text-[13.5px]">
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-surface-2 text-fg-2"><Icon name="edit_document" size={14} /></span>
+                  <span className="font-medium text-fg">Edited src/cart/total.ts</span>
+                  <span className="ml-auto text-[12.5px] text-fg-3 tabular">+1 −1</span>
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-4">
-                  Drop-in OpenAI replacement
-                </h2>
-                <p className="mb-6 leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-                  Change two lines in your code — base_url and api_key — and your
-                  existing OpenAI SDK integration works instantly. Chat
-                  completions, audio transcription, real-time WebSocket streaming.
-                </p>
-                <div className="flex flex-wrap gap-2 mb-6">
-                  {["Python", "Node.js", "cURL", "Any OpenAI SDK"].map((sdk) => (
-                    <span
-                      key={sdk}
-                      className="font-[family-name:var(--font-mono)] text-[11px] px-2.5 py-1 rounded"
-                      style={{
-                        background: "var(--bg-muted)",
-                        border: "1px solid var(--border)",
-                        color: "var(--fg-secondary)",
-                      }}
-                    >
-                      {sdk}
-                    </span>
-                  ))}
-                </div>
-                <Link
-                  href="/dashboard/docs"
-                  className="t-btn-ghost inline-flex items-center gap-2 px-5 py-2 rounded-md text-sm font-medium"
-                >
-                  View API Docs
-                  <span className="material-symbols-outlined text-[16px]">description</span>
-                </Link>
-              </div>
-              <div className="flex-1 w-full max-w-md">
-                <div className="t-code rounded-xl overflow-hidden">
-                  <div
-                    className="flex items-center px-4 py-2 border-b"
-                    style={{ borderColor: "var(--surface-border)" }}
-                  >
-                    <div className="flex gap-1.5">
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--bg-emphasis)" }} />
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--bg-emphasis)" }} />
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--bg-emphasis)" }} />
-                    </div>
-                    <span
-                      className="mx-auto font-[family-name:var(--font-mono)] text-[11px]"
-                      style={{ color: "var(--fg-muted)" }}
-                    >
-                      python
-                    </span>
-                  </div>
-                  <pre className="p-5 font-[family-name:var(--font-mono)] text-[13px] leading-relaxed overflow-x-auto">
-<span style={{ color: "var(--syn-keyword)" }}>from</span>{" "}
-<span style={{ color: "var(--syn-string)" }}>openai</span>{" "}
-<span style={{ color: "var(--syn-keyword)" }}>import</span> OpenAI{"\n\n"}
-client = OpenAI({"\n"}
-{"  "}base_url=<span style={{ color: "var(--syn-string)" }}>&quot;https://your-server/v1&quot;</span>,{"\n"}
-{"  "}api_key=<span style={{ color: "var(--syn-string)" }}>&quot;sk-...&quot;</span>{"\n"}
-){"\n\n"}
-r = client.chat.completions.create({"\n"}
-{"  "}model=<span style={{ color: "var(--syn-string)" }}>&quot;your-model&quot;</span>,{"\n"}
-{"  "}messages=[&#123;<span style={{ color: "var(--syn-string)" }}>&quot;role&quot;</span>:{" "}
-<span style={{ color: "var(--syn-string)" }}>&quot;user&quot;</span>,{"\n"}
-{"               "}<span style={{ color: "var(--syn-string)" }}>&quot;content&quot;</span>:{" "}
-<span style={{ color: "var(--syn-string)" }}>&quot;Hello!&quot;</span>&#125;]{"\n"}
-)
-                  </pre>
+                <CodeBlock code={DIFF_SNIPPET} lang="diff" title="Diff" lineNumbers={false} className="!mb-0" />
+                <div className="mt-3 flex items-center gap-2.5 text-[13.5px]">
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-success-bg text-success"><Icon name="check" size={14} /></span>
+                  <span className="text-fg">npm test</span>
+                  <span className="ml-auto text-[12.5px] text-fg-3">12 passed</span>
                 </div>
               </div>
-            </div>
-          </section>
-
-          {/* STT */}
-          <section className="py-20 px-6 border-t" style={{ borderColor: "var(--border)" }}>
-            <div className="max-w-[1200px] mx-auto flex flex-col lg:flex-row items-center gap-16">
-              <div className="flex-1">
-                <div
-                  className="font-[family-name:var(--font-mono)] text-[11px] font-semibold tracking-wider uppercase mb-3"
-                  style={{ color: "var(--success)" }}
-                >
-                  Speech-to-Text
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-4">
-                  Real-time transcription
-                </h2>
-                <p className="mb-6 leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-                  Dual engine architecture: SenseVoice (~70ms latency) for live
-                  streaming, Whisper for accurate batch transcription. Auto
-                  language detection, multilingual support, emotion detection.
-                </p>
-                <div className="grid grid-cols-2 gap-3 mb-6">
-                  <div className="t-card rounded-lg p-3">
-                    <div
-                      className="text-[11px] font-[family-name:var(--font-mono)] uppercase tracking-wider mb-1"
-                      style={{ color: "var(--fg-muted)" }}
-                    >
-                      SenseVoice
-                    </div>
-                    <div
-                      className="text-xl font-bold font-[family-name:var(--font-mono)]"
-                      style={{ color: "var(--success)" }}
-                    >
-                      ~70ms
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--fg-muted)" }}>
-                      Live streaming
-                    </div>
-                  </div>
-                  <div className="t-card rounded-lg p-3">
-                    <div
-                      className="text-[11px] font-[family-name:var(--font-mono)] uppercase tracking-wider mb-1"
-                      style={{ color: "var(--fg-muted)" }}
-                    >
-                      Whisper
-                    </div>
-                    <div
-                      className="text-xl font-bold font-[family-name:var(--font-mono)]"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      99 langs
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--fg-muted)" }}>
-                      Batch accuracy
-                    </div>
-                  </div>
-                </div>
-                <Link
-                  href="/dashboard/playground"
-                  className="t-btn-ghost inline-flex items-center gap-2 px-5 py-2 rounded-md text-sm font-medium"
-                >
-                  Try in Playground
-                  <span className="material-symbols-outlined text-[16px]">mic</span>
-                </Link>
-              </div>
-              <div className="flex-1 w-full max-w-md">
-                <div className="t-card rounded-xl p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className="font-[family-name:var(--font-mono)] text-[10px] font-semibold tracking-wider uppercase"
-                      style={{ color: "var(--fg-muted)" }}
-                    >
-                      Live Transcription
-                    </span>
-                    <span
-                      className="flex items-center gap-1.5 font-[family-name:var(--font-mono)] text-[11px]"
-                      style={{ color: "var(--error)" }}
-                    >
-                      <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: "var(--error)" }} />
-                      LIVE 0:12
-                    </span>
-                  </div>
-                  <div className="t-code rounded-lg p-4 font-[family-name:var(--font-mono)] text-[13px] leading-relaxed min-h-[80px]">
-                    The Kubernetes scheduler assigns pods to nodes through a
-                    filtering and scoring process
-                    <span
-                      className="inline-block w-1.5 h-4 ml-0.5 animate-pulse rounded-sm"
-                      style={{ background: "var(--accent)" }}
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider"
-                      style={{ color: "var(--fg-muted)" }}
-                    >
-                      Lang
-                    </span>
-                    <span
-                      className="font-[family-name:var(--font-mono)] text-[10px] px-2 py-0.5 rounded"
-                      style={{ background: "var(--accent-subtle)", color: "var(--accent)" }}
-                    >
-                      en
-                    </span>
-                    <span
-                      className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider ml-2"
-                      style={{ color: "var(--fg-muted)" }}
-                    >
-                      Emotion
-                    </span>
-                    <span
-                      className="font-[family-name:var(--font-mono)] text-[10px] px-2 py-0.5 rounded"
-                      style={{ background: "rgba(251, 191, 36, 0.1)", color: "var(--syn-fn)" }}
-                    >
-                      neutral
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* ── Architecture ──────────────────────────────── */}
-        <section id="architecture" className="py-20 px-6 border-t" style={{ borderColor: "var(--border)" }}>
-          <div className="max-w-[800px] mx-auto text-center">
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-3">
-              Self-hosted. Single server.
-            </h2>
-            <p className="mb-12" style={{ color: "var(--fg-secondary)" }}>
-              Everything runs on your GPU server behind one port. No cloud
-              dependencies.
-            </p>
-            <div className="t-code rounded-xl p-6 font-[family-name:var(--font-mono)] text-[12px] text-left overflow-x-auto">
-              <pre>
-{`Your Server
-  │
-  :41237  Caddy ──┬── /chat/*     → Chat App
-  (only public    ├── /dashboard/* → API Platform
-   port)          ├── /v1/*       → LLM API
-                  └── /ws/*       → WebSocket STT
-
-  Internal (Docker bridge network):
-    Backend ─┬── vLLM        :8000  (your model)
-             ├── Whisper      :8004  (batch STT)
-             ├── SenseVoice   :8006  (live STT)
-             ├── PostgreSQL   (data)
-             └── Redis        (cache)`}
-              </pre>
             </div>
           </div>
         </section>
 
-        {/* ── CTA ───────────────────────────────────────── */}
-        <section className="py-20 px-6 border-t" style={{ borderColor: "var(--border)" }}>
-          <div className="max-w-[600px] mx-auto text-center">
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mb-4">
-              Ready to own your AI?
-            </h2>
-            <p className="mb-8" style={{ color: "var(--fg-secondary)" }}>
-              Create an account and start chatting in seconds. Or grab an API key
-              and integrate into your code.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <Link href="/signup" className="t-btn px-8 py-3 rounded-md text-sm font-medium">
-                Create free account
-              </Link>
-              <Link href="/dashboard/docs" className="t-btn-ghost px-8 py-3 rounded-md text-sm font-medium">
-                Read the docs
-              </Link>
+        {/* ── API ─────────────────────────────────────────── */}
+        <section id="api" className="scroll-mt-20 px-5 py-16 sm:px-8 lg:py-24">
+          <div className="mx-auto grid max-w-[1200px] items-center gap-12 lg:grid-cols-2">
+            <div className="order-2 min-w-0 lg:order-1">
+              <CodeBlock code={API_SNIPPET} lang="python" title="app.py" className="!my-0 shadow-sm" />
+            </div>
+            <div className="order-1 lg:order-2">
+              <h2 className="text-[32px] font-semibold leading-tight tracking-tight sm:text-[40px]">Keep your code. Change the base URL.</h2>
+              <p className="mt-4 max-w-[48ch] text-[16px] leading-relaxed text-fg-3">
+                Chat completions, transcription and real-time streaming speak the OpenAI API. Issue a key per app,
+                limit which models it can use, and watch usage in the dashboard.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <ButtonLink href="/dashboard/docs" variant="secondary" icon="description">Read the API docs</ButtonLink>
+                <ButtonLink href="/dashboard/keys" variant="ghost" icon="vpn_key">Create an API key</ButtonLink>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── Privacy / architecture ──────────────────────── */}
+        <section id="private" className="scroll-mt-20 px-5 py-16 sm:px-8 lg:py-24">
+          <div data-theme="dark" className="mx-auto max-w-[1200px] rounded-[32px] border border-[#1f1f22] bg-[#060607] p-6 text-fg sm:p-10 lg:p-14">
+            <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr]">
+              <div>
+                <h2 className="text-[32px] font-semibold leading-tight tracking-tight sm:text-[40px]">One port in. Your data stays put.</h2>
+                <p className="mt-4 max-w-[44ch] text-[16px] leading-relaxed text-fg-3">
+                  Everything runs inside your network behind a single gateway port. Conversations, code and keys are
+                  stored on your own infrastructure. Requests go out only to providers and search you turn on.
+                </p>
+              </div>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {stack.map((s) => (
+                  <li key={s.name} className="rounded-2xl border border-line bg-surface p-5">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-surface-3 text-fg-2"><Icon name={s.icon} size={17} /></span>
+                    <h3 className="mt-4 text-[15px] font-semibold text-fg">{s.name}</h3>
+                    <p className="mt-1 text-[13.5px] leading-relaxed text-fg-3">{s.detail}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        {/* ── CTA ─────────────────────────────────────────── */}
+        <section className="px-5 pb-24 pt-8 sm:px-8">
+          <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-8 border-t border-line pt-14 md:flex-row md:items-end">
+            <div>
+              <h2 className="text-[32px] font-semibold leading-tight tracking-tight sm:text-[40px]">Open your workspace.</h2>
+              <p className="mt-3 text-[16px] text-fg-3">Create an account to start chatting, or sign in to continue.</p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <ButtonLink href="/signup" variant="primary" size="lg">Create account</ButtonLink>
+              <ButtonLink href="/login" variant="secondary" size="lg">Sign in</ButtonLink>
             </div>
           </div>
         </section>
       </main>
 
-      {/* ── Footer ──────────────────────────────────────── */}
-      <footer className="border-t py-8 px-6" style={{ borderColor: "var(--border)" }}>
-        <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row justify-between items-center gap-4">
-          <div className="flex items-center gap-2">
-            <div
-              className="w-5 h-5 rounded flex items-center justify-center text-white font-bold text-[9px]"
-              style={{ background: "var(--accent)" }}
-            >
-              S
-            </div>
-            <span className="text-[13px]" style={{ color: "var(--fg-muted)" }}>
-              Switchboard AI Gateway
-            </span>
+      {/* ── Footer ──────────────────────────────────────────── */}
+      <footer className="border-t border-line px-5 py-8 sm:px-8">
+        <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5 text-[14px] text-fg-3">
+            <LogoMark size={22} />
+            Switchboard. Self-hosted AI workspace.
           </div>
-          <div className="flex items-center gap-6 text-[12px] font-[family-name:var(--font-mono)]">
+          <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[14px]" aria-label="Footer">
             <Link href="/chat" className="t-link">Chat</Link>
             <Link href="/dashboard" className="t-link">Dashboard</Link>
-            <Link href="/dashboard/docs" className="t-link">API Docs</Link>
-            <a href="https://github.com" className="t-link">GitHub</a>
-          </div>
+            <Link href="/dashboard/docs" className="t-link">API docs</Link>
+          </nav>
         </div>
       </footer>
     </div>

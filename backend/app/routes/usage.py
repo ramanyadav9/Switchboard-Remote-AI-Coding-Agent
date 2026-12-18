@@ -180,7 +180,7 @@ async def translate_text(
 async def get_status():
     services = [
         ("API Gateway", "http://localhost:8081/health"),
-        ("LLM (Qwen3-14B)", f"{settings.VLLM_LLM_BASE_URL}/v1/models"),
+        (f"LLM ({settings.DEFAULT_MODEL})", f"{settings.VLLM_LLM_BASE_URL}/v1/models"),
         ("STT (Whisper)", f"{settings.VLLM_STT_BASE_URL}/v1/models"),
     ]
 

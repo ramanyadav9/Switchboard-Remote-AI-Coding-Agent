@@ -1,9 +1,15 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import Link from "next/link";
 import { auth, userSettings, providers } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { Icon, type IconName } from "@/components/icon";
+import { cx } from "@/lib/cx";
+import { Button, ButtonLink, IconButton } from "@/components/ui/button";
+import { Field, Input, Select, Switch, Textarea } from "@/components/ui/field";
+import { Badge, Card, CardHeader, PageHeader } from "@/components/ui/surface";
+import { Dialog } from "@/components/ui/overlay";
+import { LoadingState, Spinner } from "@/components/ui/feedback";
 
 type ProviderTemplate = {
   name: string;
@@ -29,18 +35,21 @@ type ModelEntry = {
   name: string;
 };
 
-/* ---------- small reusable spinner ---------- */
-function Spinner({ size = 16 }: { size?: number }) {
+function providerIcon(name?: string): IconName {
+  if (!name) return "smart_toy";
+  return name as IconName;
+}
+
+function IconTile({ name }: { name: IconName }) {
   return (
-    <svg className="animate-spin" width={size} height={size} viewBox="0 0 24 24">
-      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-    </svg>
+    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-fg-2">
+      <Icon name={name} size={18} />
+    </span>
   );
 }
 
 /* ================================================
-   Provider Card
+   Provider row
    ================================================ */
 function ProviderCard({
   entry,
@@ -55,7 +64,7 @@ function ProviderCard({
   onToggle: () => void;
   onRefresh: () => void;
   onUpdate: (data: { api_key?: string; base_url?: string; name?: string }) => Promise<void>;
-  onDelete: () => void;
+  onDelete: () => void | Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [editKey, setEditKey] = useState("");
@@ -65,6 +74,7 @@ function ProviderCard({
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   async function handleSave() {
     setSaving(true);
@@ -90,183 +100,153 @@ function ProviderCard({
     }
   }
 
+  async function handleRemove() {
+    setRemoving(true);
+    try {
+      await onDelete();
+    } finally {
+      setRemoving(false);
+      setConfirmDelete(false);
+    }
+  }
+
   return (
-    <div
-      className="t-card rounded-lg p-4 transition-colors"
-      style={{ opacity: entry.is_enabled ? 1 : 0.6 }}
-    >
-      {/* Header row */}
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="material-symbols-outlined text-[20px]"
-            style={{ color: "var(--accent)" }}
-          >
-            {templateIcon || "smart_toy"}
-          </span>
-          <span className="text-[14px] font-semibold truncate">{entry.name}</span>
+    <div className="px-5 py-5 sm:px-6">
+      <div className={cx("transition-opacity", !entry.is_enabled && "opacity-60")}>
+        {/* Header row */}
+        <div className="flex items-start gap-3">
+          <IconTile name={providerIcon(templateIcon)} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="truncate text-[15px] font-semibold text-fg">{entry.name}</span>
+              {!entry.is_enabled && <Badge tone="outline">Off</Badge>}
+            </div>
+            <p className="mt-0.5 truncate text-[13px] text-fg-3">
+              API key <span className="text-fg-2">{showKey ? entry.api_key_masked : entry.api_key_masked}</span>
+            </p>
+          </div>
+          <div className="pt-2" title={entry.is_enabled ? "Disable provider" : "Enable provider"}>
+            <Switch
+              checked={entry.is_enabled}
+              onChange={() => onToggle()}
+              label={entry.is_enabled ? `Disable ${entry.name}` : `Enable ${entry.name}`}
+            />
+          </div>
         </div>
-        {/* Toggle */}
-        <button
-          onClick={onToggle}
-          className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none"
-          style={{
-            background: entry.is_enabled ? "var(--accent)" : "var(--bg-emphasis)",
-          }}
-          title={entry.is_enabled ? "Disable provider" : "Enable provider"}
-        >
-          <span
-            className="inline-block h-4 w-4 rounded-full shadow transform transition-transform duration-200 ease-in-out"
-            style={{
-              background: "#fff",
-              marginTop: 2,
-              transform: entry.is_enabled ? "translateX(18px)" : "translateX(2px)",
-            }}
-          />
-        </button>
-      </div>
 
-      {/* Info */}
-      <div className="text-[12px] mb-1 font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-secondary)" }}>
-        API Key: {showKey ? entry.api_key_masked : entry.api_key_masked}
+        {/* Models */}
+        {entry.models && entry.models.length > 0 ? (
+          <div className="mt-3 flex max-h-[132px] flex-wrap gap-1.5 overflow-y-auto sm:pl-[52px]">
+            {entry.models.map((m) => (
+              <Badge key={m} tone="neutral" className="max-w-full">
+                <span className="truncate">{m}</span>
+              </Badge>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 flex items-center gap-1.5 text-[13px] text-error sm:pl-[52px]">
+            <Icon name="warning" size={14} />
+            No models found. Check your API key.
+          </p>
+        )}
       </div>
-
-      {/* Models */}
-      {entry.models && entry.models.length > 0 ? (
-        <div className="flex flex-wrap gap-1 mt-2">
-          {entry.models.map((m) => (
-            <span
-              key={m}
-              className="font-[family-name:var(--font-mono)] text-[10px] px-2 py-0.5 rounded-full border"
-              style={{ background: "var(--bg-emphasis)", borderColor: "var(--border-hover)", color: "var(--fg-secondary)" }}
-            >
-              {m}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <div className="flex items-center gap-1 mt-2 text-[11px]" style={{ color: "var(--error)" }}>
-          <span className="material-symbols-outlined text-[14px]">warning</span>
-          No models found — check your API key
-        </div>
-      )}
 
       {/* Actions */}
-      <div className="flex items-center gap-2 mt-3 pt-3" style={{ borderTop: "1px solid var(--border)" }}>
-        <button
-          onClick={handleRefresh}
-          disabled={refreshing}
-          className="t-btn-ghost text-[11px] px-2 py-1 rounded flex items-center gap-1 transition-colors disabled:opacity-50"
-        >
-          {refreshing ? <Spinner size={12} /> : <span className="material-symbols-outlined text-[14px]">refresh</span>}
-          Refresh Models
-        </button>
-        <button
+      <div className="mt-3 flex flex-wrap items-center gap-1 sm:pl-[46px]">
+        <Button size="sm" variant="ghost" icon="refresh" loading={refreshing} onClick={handleRefresh}>
+          Refresh models
+        </Button>
+        <Button
+          size="sm"
+          variant={editing ? "subtle" : "ghost"}
+          icon="edit"
+          aria-expanded={editing}
           onClick={() => { setEditing(!editing); setConfirmDelete(false); }}
-          className="t-btn-ghost text-[11px] px-2 py-1 rounded flex items-center gap-1 transition-colors"
         >
-          <span className="material-symbols-outlined text-[14px]">edit</span>
           Edit
-        </button>
-        {!confirmDelete ? (
-          <button
-            onClick={() => { setConfirmDelete(true); setEditing(false); }}
-            className="t-btn-ghost text-[11px] px-2 py-1 rounded flex items-center gap-1 transition-colors hover:text-[#ffb4ab]"
-          >
-            <span className="material-symbols-outlined text-[14px]">delete</span>
-            Remove
-          </button>
-        ) : (
-          <div className="flex items-center gap-1 ml-auto">
-            <span className="text-[11px]" style={{ color: "var(--fg-muted)" }}>Remove?</span>
-            <button
-              onClick={onDelete}
-              className="text-[11px] px-2 py-1 rounded font-medium transition-colors"
-              style={{ background: "var(--error)", color: "#fff" }}
-            >
-              Yes
-            </button>
-            <button
-              onClick={() => setConfirmDelete(false)}
-              className="t-btn-ghost text-[11px] px-2 py-1 rounded transition-colors"
-            >
-              No
-            </button>
-          </div>
-        )}
+        </Button>
+        <Button
+          size="sm"
+          variant="danger-ghost"
+          icon="delete"
+          onClick={() => { setConfirmDelete(true); setEditing(false); }}
+        >
+          Remove
+        </Button>
       </div>
 
       {/* Inline edit form */}
       {editing && (
-        <div className="mt-3 pt-3 space-y-3" style={{ borderTop: "1px solid var(--border)" }}>
-          <div>
-            <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-              Display Name
-            </label>
-            <input
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              className="t-input w-full rounded px-3 py-2 text-[13px]"
-            />
-          </div>
-          <div>
-            <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-              New API Key (leave blank to keep current)
-            </label>
-            <div className="relative">
-              <input
+        <div className="mt-4 space-y-4 rounded-xl border border-line bg-surface-2 p-4 sm:ml-[52px]">
+          <Field label="Display name">
+            {({ id }) => <Input id={id} value={editName} onChange={(e) => setEditName(e.target.value)} />}
+          </Field>
+          <Field label="New API key" hint="Leave blank to keep the current key.">
+            {({ id, describedBy }) => (
+              <Input
+                id={id}
+                aria-describedby={describedBy}
                 type={showKey ? "text" : "password"}
                 value={editKey}
                 onChange={(e) => setEditKey(e.target.value)}
-                className="t-input w-full rounded px-3 py-2 pr-9 text-[13px] font-[family-name:var(--font-mono)]"
                 placeholder="Enter new API key"
+                autoComplete="off"
+                trailing={
+                  <IconButton
+                    size="sm"
+                    icon={showKey ? "visibility_off" : "visibility"}
+                    label={showKey ? "Hide key" : "Show key"}
+                    onClick={() => setShowKey(!showKey)}
+                  />
+                }
               />
-              <button
-                type="button"
-                onClick={() => setShowKey(!showKey)}
-                className="absolute right-2 top-1/2 -translate-y-1/2"
-                style={{ color: "var(--fg-muted)" }}
-              >
-                <span className="material-symbols-outlined text-[16px]">
-                  {showKey ? "visibility_off" : "visibility"}
-                </span>
-              </button>
-            </div>
-          </div>
-          <div>
-            <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-              Base URL
-            </label>
-            <input
-              value={editBaseUrl}
-              onChange={(e) => setEditBaseUrl(e.target.value)}
-              className="t-input w-full rounded px-3 py-2 text-[13px] font-[family-name:var(--font-mono)]"
-            />
-          </div>
-          <div className="flex gap-2">
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="t-btn text-[12px] font-medium px-3 py-1.5 rounded flex items-center gap-1 disabled:opacity-50"
-            >
-              {saving ? <Spinner size={12} /> : null}
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
-            <button
-              onClick={() => { setEditing(false); setEditKey(""); }}
-              className="t-btn-ghost text-[12px] px-3 py-1.5 rounded transition-colors"
-            >
+            )}
+          </Field>
+          <Field label="Base URL">
+            {({ id }) => <Input id={id} value={editBaseUrl} onChange={(e) => setEditBaseUrl(e.target.value)} />}
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" loading={saving} onClick={handleSave}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setEditKey(""); }}>
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}
+
+      <Dialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        dismissible={!removing}
+        size="sm"
+        tone="danger"
+        icon="delete"
+        title="Remove this provider?"
+        description={
+          <>
+            <span className="font-medium text-fg">{entry.name}</span> and its stored API key will be removed. Its
+            models will no longer appear in the model picker.
+          </>
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)} disabled={removing}>
+              Cancel
+            </Button>
+            <Button variant="danger" icon="delete" loading={removing} onClick={handleRemove}>
+              Remove provider
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
 
 /* ================================================
-   Add Provider Form
+   Add provider form
    ================================================ */
 function AddProviderForm({
   templateKey,
@@ -302,96 +282,75 @@ function AddProviderForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="t-card rounded-lg p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--accent)" }}>
-            {template.icon || "smart_toy"}
-          </span>
-          <span className="text-[14px] font-semibold">Connect {template.name}</span>
+    <form onSubmit={handleSubmit} className="space-y-4 rounded-xl border border-line bg-surface-2 p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <IconTile name={providerIcon(template.icon)} />
+          <div className="min-w-0">
+            <p className="truncate text-[15px] font-semibold text-fg">Connect {template.name}</p>
+            <p className="text-[13px] text-fg-3">Paste a key from your {template.name} account.</p>
+          </div>
         </div>
-        <button type="button" onClick={onCancel} style={{ color: "var(--fg-muted)" }}>
-          <span className="material-symbols-outlined text-[18px]">close</span>
-        </button>
+        <IconButton icon="close" label="Cancel" size="sm" onClick={onCancel} />
       </div>
 
-      <div>
-        <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-          API Key
-        </label>
-        <div className="relative">
-          <input
+      <Field label="API key" required>
+        {({ id }) => (
+          <Input
+            id={id}
             type={showKey ? "text" : "password"}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            className="t-input w-full rounded px-3 py-2 pr-9 text-[13px] font-[family-name:var(--font-mono)]"
             placeholder={template.hint || "Enter your API key"}
+            autoComplete="off"
             required
             autoFocus
+            trailing={
+              <IconButton
+                size="sm"
+                icon={showKey ? "visibility_off" : "visibility"}
+                label={showKey ? "Hide key" : "Show key"}
+                onClick={() => setShowKey(!showKey)}
+              />
+            }
           />
-          <button
-            type="button"
-            onClick={() => setShowKey(!showKey)}
-            className="absolute right-2 top-1/2 -translate-y-1/2"
-            style={{ color: "var(--fg-muted)" }}
-          >
-            <span className="material-symbols-outlined text-[16px]">
-              {showKey ? "visibility_off" : "visibility"}
-            </span>
-          </button>
-        </div>
-      </div>
+        )}
+      </Field>
 
       {isCustom && (
-        <div>
-          <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-            Base URL
-          </label>
-          <input
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            className="t-input w-full rounded px-3 py-2 text-[13px] font-[family-name:var(--font-mono)]"
-            placeholder="https://api.example.com/v1"
-            required
-          />
-        </div>
+        <Field label="Base URL" required>
+          {({ id }) => (
+            <Input
+              id={id}
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://api.example.com/v1"
+              required
+            />
+          )}
+        </Field>
       )}
 
-      <div>
-        <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-          Display Name <span className="normal-case font-normal" style={{ color: "var(--fg-muted)" }}>(optional)</span>
-        </label>
-        <input
-          value={customName}
-          onChange={(e) => setCustomName(e.target.value)}
-          className="t-input w-full rounded px-3 py-2 text-[13px]"
-          placeholder={template.name}
-        />
-      </div>
+      <Field label="Display name" aside={<span className="text-[12px] text-fg-3">Optional</span>}>
+        {({ id }) => (
+          <Input id={id} value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={template.name} />
+        )}
+      </Field>
 
-      <div className="flex gap-2 pt-1">
-        <button
-          type="submit"
-          disabled={adding || !apiKey}
-          className="t-btn text-[13px] font-medium px-4 py-2 rounded flex items-center gap-2 disabled:opacity-50"
-        >
-          {adding ? <Spinner size={14} /> : <span className="material-symbols-outlined text-[16px]">link</span>}
-          {adding ? "Connecting..." : "Connect"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="t-btn-ghost text-[13px] px-4 py-2 rounded transition-colors"
-        >
+      <div className="flex flex-wrap gap-2 pt-1">
+        <Button type="submit" variant="primary" icon="link" loading={adding} disabled={adding || !apiKey}>
+          {adding ? "Connecting…" : "Connect"}
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );
 }
 
 /* ================================================
-   Main Settings Page
+   Settings page
    ================================================ */
 export default function SettingsPage() {
   const { toast } = useToast();
@@ -572,245 +531,176 @@ export default function SettingsPage() {
     }));
   })();
 
+  const header = (
+    <PageHeader
+      title="Settings"
+      description="Your profile, chat defaults and connected AI providers."
+      actions={
+        <ButtonLink href="/chat" variant="ghost" icon="arrow_back">
+          Back to chat
+        </ButtonLink>
+      }
+    />
+  );
+
   if (settingsLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center" style={{ color: "var(--fg-muted)" }}>
-        <div className="flex items-center gap-3">
-          <Spinner size={20} />
-          Loading settings...
-        </div>
-      </div>
+      <>
+        {header}
+        <Card padded={false}>
+          <LoadingState label="Loading settings…" />
+        </Card>
+      </>
     );
   }
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-[720px] mx-auto w-full px-6 py-8 flex flex-col gap-8">
-        {/* Page header */}
-        <div>
-          <h1 className="text-[24px] font-semibold tracking-[-0.01em]">Settings</h1>
-          <p className="text-[14px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-            Manage your profile, chat defaults, and connected AI providers.
-          </p>
-        </div>
+    <>
+      {header}
 
-        {/* ═══════════════════════════
-            Section 1 — Profile
-            ═══════════════════════════ */}
-        <section>
-          <div className="mb-4">
-            <h2 className="text-[16px] font-semibold flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]" style={{ color: "var(--accent)" }}>person</span>
-              Profile
-            </h2>
-            <p className="text-[12px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
-              Your identity in chat conversations.
-            </p>
+      <div className="flex flex-col gap-6">
+        {/* Profile */}
+        <Card as="section">
+          <CardHeader icon="person" title="Profile" description="How you appear in conversations." />
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Display name">
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="Optional"
+                />
+              )}
+            </Field>
+            <Field label="Email">
+              {({ id }) => (
+                <Input id={id} value={email} readOnly className="cursor-not-allowed bg-surface-2 text-fg-3" />
+              )}
+            </Field>
           </div>
+        </Card>
 
-          <div className="t-card rounded-lg p-4 space-y-4">
-            <div>
-              <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-                Display Name
-              </label>
-              <input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="t-input w-full rounded px-3 py-2 text-[13px]"
-                placeholder="How you appear in chat (optional)"
-              />
-            </div>
-            <div>
-              <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-                Email
-              </label>
-              <input
-                value={email}
-                readOnly
-                className="t-input w-full rounded px-3 py-2 text-[13px] cursor-not-allowed"
-                style={{ opacity: 0.6 }}
-              />
-            </div>
-          </div>
-        </section>
+        {/* Chat defaults */}
+        <Card as="section">
+          <CardHeader icon="tune" title="Chat defaults" description="Starting parameters for new conversations." />
+          <div className="mt-5 flex flex-col gap-5">
+            <Field label="Default model">
+              {({ id }) => (
+                <Select id={id} value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
+                  <option value="">Select a model</option>
+                  {modelGroups.map((g) => (
+                    <optgroup key={g.key} label={g.label}>
+                      {g.items.map((m) => (
+                        <option key={`${g.key}:${m.id}`} value={m.id}>{m.id}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </Select>
+              )}
+            </Field>
 
-        {/* ═══════════════════════════
-            Section 2 — Chat Defaults
-            ═══════════════════════════ */}
-        <section>
-          <div className="mb-4">
-            <h2 className="text-[16px] font-semibold flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]" style={{ color: "var(--accent)" }}>tune</span>
-              Chat Defaults
-            </h2>
-            <p className="text-[12px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
-              Default parameters for new conversations.
-            </p>
-          </div>
-
-          <div className="t-card rounded-lg p-4 space-y-4">
-            {/* Default model */}
-            <div>
-              <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-                Default Model
-              </label>
-              <select
-                value={defaultModel}
-                onChange={(e) => setDefaultModel(e.target.value)}
-                className="t-input w-full rounded px-3 py-2 text-[13px]"
-              >
-                <option value="">Select a model</option>
-                {modelGroups.map((g) => (
-                  <optgroup key={g.key} label={g.label}>
-                    {g.items.map((m) => (
-                      <option key={`${g.key}:${m.id}`} value={m.id}>{m.id}</option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </div>
-
-            {/* Temperature */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>
-                  Default Temperature
-                </label>
-                <span
-                  className="font-[family-name:var(--font-mono)] text-[12px] px-2 py-0.5 rounded"
-                  style={{ background: "var(--bg-emphasis)", color: "var(--fg-secondary)" }}
-                >
+            <Field
+              label="Temperature"
+              aside={
+                <span className="inline-flex h-6 min-w-10 items-center justify-center rounded-full bg-surface-2 px-2 text-[12px] font-medium text-fg-2 tabular">
                   {defaultTemp.toFixed(1)}
                 </span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="2"
-                step="0.1"
-                value={defaultTemp}
-                onChange={(e) => setDefaultTemp(parseFloat(e.target.value))}
-                className="w-full h-1.5 rounded-full appearance-none cursor-pointer"
-                style={{
-                  background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${(defaultTemp / 2) * 100}%, var(--bg-emphasis) ${(defaultTemp / 2) * 100}%, var(--bg-emphasis) 100%)`,
-                }}
-              />
-              <div className="flex justify-between mt-1">
-                <span className="text-[10px]" style={{ color: "var(--fg-muted)" }}>Precise (0)</span>
-                <span className="text-[10px]" style={{ color: "var(--fg-muted)" }}>Creative (2)</span>
-              </div>
-            </div>
-
-            {/* System prompt */}
-            <div>
-              <label className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>
-                Default System Prompt
-              </label>
-              <textarea
-                value={defaultPrompt}
-                onChange={(e) => setDefaultPrompt(e.target.value)}
-                className="t-input w-full rounded px-3 py-2 text-[13px] leading-[20px] resize-y min-h-[80px]"
-                rows={3}
-                placeholder="Instructions the model should follow by default..."
-              />
-            </div>
-          </div>
-
-          {/* Save button for profile + chat defaults */}
-          <div className="mt-4 flex justify-end">
-            <button
-              onClick={handleSaveSettings}
-              disabled={settingsSaving}
-              className="t-btn text-[13px] font-medium px-5 py-2 rounded flex items-center gap-2 disabled:opacity-50"
+              }
             >
-              {settingsSaving ? <Spinner size={14} /> : <span className="material-symbols-outlined text-[16px]">save</span>}
-              {settingsSaving ? "Saving..." : "Save Settings"}
-            </button>
-          </div>
-        </section>
-
-        {/* ═══════════════════════════
-            Section 3 — Memory
-            ═══════════════════════════ */}
-        <section>
-          <div className="mb-4">
-            <h2 className="text-[16px] font-semibold flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]" style={{ color: "var(--accent)" }}>psychology</span>
-              Memory
-            </h2>
-            <p className="text-[12px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
-              How much your chats remember across conversations.
-            </p>
-          </div>
-
-          <div className="t-card rounded-lg p-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-[14px] font-medium">Cross-chat memory</div>
-                <p className="text-[12px] mt-1 leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-                  Let a chat recall relevant summaries from your <b>other</b> conversations, so you don&rsquo;t
-                  have to repeat context. When off, each chat only remembers itself.
-                </p>
-              </div>
-              <button
-                onClick={toggleCrossChatMemory}
-                role="switch"
-                aria-checked={crossChatMemory}
-                className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none mt-0.5"
-                style={{ background: crossChatMemory ? "var(--accent)" : "var(--bg-emphasis)" }}
-                title={crossChatMemory ? "Turn off cross-chat memory" : "Turn on cross-chat memory"}
-              >
-                <span
-                  className="inline-block h-4 w-4 rounded-full shadow transform transition-transform duration-200 ease-in-out"
-                  style={{ background: "#fff", marginTop: 2, transform: crossChatMemory ? "translateX(18px)" : "translateX(2px)" }}
-                />
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* ═══════════════════════════
-            Section 4 — AI Providers
-            ═══════════════════════════ */}
-        <section>
-          <div className="mb-4">
-            <h2 className="text-[16px] font-semibold flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]" style={{ color: "var(--accent)" }}>hub</span>
-              AI Providers
-            </h2>
-            <p className="text-[12px] mt-0.5" style={{ color: "var(--fg-muted)" }}>
-              Connect external AI services. Your API keys are encrypted at rest.
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            {/* Switchboard (built-in) model card — always present */}
-            <div className="t-card rounded-lg p-4">
-              <div className="flex items-center justify-between gap-3 mb-1">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--success)" }}>bolt</span>
-                  <span className="text-[14px] font-semibold">Switchboard</span>
+              {({ id }) => (
+                <div>
+                  <input
+                    id={id}
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={defaultTemp}
+                    onChange={(e) => setDefaultTemp(parseFloat(e.target.value))}
+                    className="h-6 w-full cursor-pointer accent-primary"
+                  />
+                  <div className="mt-1 flex justify-between text-[12px] text-fg-3">
+                    <span>Precise (0)</span>
+                    <span>Creative (2)</span>
+                  </div>
                 </div>
-                <span
-                  className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase px-2 py-0.5 rounded"
-                  style={{ background: "var(--success)", color: "#fff" }}
-                >
-                  Always On
-                </span>
+              )}
+            </Field>
+
+            <Field label="Default system prompt">
+              {({ id }) => (
+                <Textarea
+                  id={id}
+                  value={defaultPrompt}
+                  onChange={(e) => setDefaultPrompt(e.target.value)}
+                  className="min-h-[96px] resize-y"
+                  rows={3}
+                  placeholder="Instructions the model should follow by default"
+                />
+              )}
+            </Field>
+          </div>
+        </Card>
+
+        {/* Save profile + chat defaults */}
+        <div className="-mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
+          <p className="text-[13px] text-fg-3">Saves your profile and chat defaults.</p>
+          <Button variant="primary" icon="save" loading={settingsSaving} onClick={handleSaveSettings}>
+            {settingsSaving ? "Saving…" : "Save settings"}
+          </Button>
+        </div>
+
+        {/* Memory */}
+        <Card as="section">
+          <CardHeader
+            icon="psychology"
+            title="Cross-chat memory"
+            description={
+              <>
+                Let a chat recall relevant summaries from your other conversations, so you don&rsquo;t have to repeat
+                context. When off, each chat only remembers itself.
+              </>
+            }
+            actions={
+              <div className="pt-1" title={crossChatMemory ? "Turn off cross-chat memory" : "Turn on cross-chat memory"}>
+                <Switch checked={crossChatMemory} onChange={() => toggleCrossChatMemory()} label="Cross-chat memory" />
               </div>
-              <div className="text-[12px]" style={{ color: "var(--fg-secondary)" }}>
-                {localModelNames.length ? localModelNames.join(", ") : "Built-in model on your hardware"}
-              </div>
-              <div className="text-[11px] mt-1" style={{ color: "var(--fg-muted)" }}>
-                No API key needed
+            }
+          />
+        </Card>
+
+        {/* AI providers */}
+        <Card as="section" padded={false} className="overflow-hidden">
+          <div className="p-5 sm:p-6">
+            <CardHeader
+              icon="hub"
+              title="AI providers"
+              description="Connect external AI services. API keys are encrypted at rest."
+            />
+          </div>
+
+          <div className="divide-y divide-line border-t border-line">
+            {/* Switchboard (built-in) — always present */}
+            <div className="flex items-start gap-3 px-5 py-5 sm:px-6">
+              <IconTile name="bolt" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[15px] font-semibold text-fg">Switchboard</span>
+                  <Badge tone="success" dot>Always on</Badge>
+                </div>
+                <p className="mt-0.5 break-words text-[13px] text-fg-2">
+                  {localModelNames.length ? localModelNames.join(", ") : "Built-in model on your hardware"}
+                </p>
+                <p className="mt-0.5 text-[13px] text-fg-3">No API key needed</p>
               </div>
             </div>
 
             {/* Connected providers */}
             {providersLoading ? (
-              <div className="flex items-center justify-center py-6" style={{ color: "var(--fg-muted)" }}>
-                <Spinner size={16} />
-                <span className="ml-2 text-[13px]">Loading providers...</span>
+              <div className="flex items-center justify-center gap-2 px-5 py-6 text-[13px] text-fg-3">
+                <Spinner size={14} />
+                Loading providers…
               </div>
             ) : (
               providerList.map((entry) => (
@@ -826,74 +716,60 @@ export default function SettingsPage() {
               ))
             )}
 
-            {/* Add provider — template grid or form */}
-            {addingProvider && templates[addingProvider] ? (
-              <AddProviderForm
-                templateKey={addingProvider}
-                template={templates[addingProvider]}
-                onAdd={handleAddProvider}
-                onCancel={() => setAddingProvider(null)}
-              />
-            ) : (
-              <div className="t-card rounded-lg p-4">
-                <div className="mb-3">
-                  <span className="text-[13px] font-semibold">Add a Provider</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {templateKeys.map((key) => {
-                    const tmpl = templates[key];
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setAddingProvider(key)}
-                        className="t-btn-ghost flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium transition-colors border"
-                        style={{ borderColor: "var(--border)" }}
+            {/* Add provider — template list or form */}
+            <div className="px-5 py-5 sm:px-6">
+              {addingProvider && templates[addingProvider] ? (
+                <AddProviderForm
+                  templateKey={addingProvider}
+                  template={templates[addingProvider]}
+                  onAdd={handleAddProvider}
+                  onCancel={() => setAddingProvider(null)}
+                />
+              ) : (
+                <>
+                  <p className="text-[14px] font-medium text-fg">Add a provider</p>
+                  <p className="mt-0.5 text-[13px] text-fg-3">Pick a service to connect with your own API key.</p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {templateKeys.map((key) => {
+                      const tmpl = templates[key];
+                      return (
+                        <Button
+                          key={key}
+                          variant="secondary"
+                          size="sm"
+                          icon={providerIcon(tmpl.icon)}
+                          className="h-9"
+                          onClick={() => setAddingProvider(key)}
+                        >
+                          {tmpl.name}
+                        </Button>
+                      );
+                    })}
+                    {/* Custom option if not already in templates */}
+                    {!templates["custom"] && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon="settings_ethernet"
+                        className="h-9"
+                        onClick={() => {
+                          setTemplates((prev) => ({
+                            ...prev,
+                            custom: { name: "Custom", base_url: "", icon: "settings_ethernet", hint: "Enter your API key" },
+                          }));
+                          setAddingProvider("custom");
+                        }}
                       >
-                        <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--accent)" }}>
-                          {tmpl.icon || "smart_toy"}
-                        </span>
-                        {tmpl.name}
-                      </button>
-                    );
-                  })}
-                  {/* Custom option if not already in templates */}
-                  {!templates["custom"] && (
-                    <button
-                      onClick={() => {
-                        setTemplates((prev) => ({
-                          ...prev,
-                          custom: { name: "Custom", base_url: "", icon: "settings_ethernet", hint: "Enter your API key" },
-                        }));
-                        setAddingProvider("custom");
-                      }}
-                      className="t-btn-ghost flex items-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium transition-colors border"
-                      style={{ borderColor: "var(--border)" }}
-                    >
-                      <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--fg-muted)" }}>
-                        settings_ethernet
-                      </span>
-                      Custom
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
+                        Custom
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        </section>
-
-        {/* ═══════════════════════════
-            Section 4 — Back to Chat
-            ═══════════════════════════ */}
-        <div className="pb-4">
-          <Link
-            href="/chat"
-            className="t-btn-ghost inline-flex items-center gap-2 text-[13px] px-4 py-2 rounded-lg transition-colors"
-          >
-            <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-            Back to Chat
-          </Link>
-        </div>
+        </Card>
       </div>
-    </div>
+    </>
   );
 }

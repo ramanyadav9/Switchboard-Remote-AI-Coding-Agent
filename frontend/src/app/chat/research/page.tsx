@@ -3,6 +3,15 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { research } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { Icon, type IconName } from "@/components/icon";
+import { cx } from "@/lib/cx";
+import { Markdown } from "@/components/markdown";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
+import { Badge, Card, CardHeader, PageHeader } from "@/components/ui/surface";
+import { Dialog } from "@/components/ui/overlay";
+import { EmptyState, LoadingState, Notice, Spinner } from "@/components/ui/feedback";
+import { serverDate } from "@/lib/time";
 
 type ResearchStatus = "planning" | "searching" | "reading" | "analyzing" | "writing" | "done" | "failed" | "cancelled";
 
@@ -24,38 +33,27 @@ type ResearchTask = {
   created_at: string;
 };
 
-const STATUS_CONFIG: Record<ResearchStatus, { color: string; bg: string; border: string; icon: string; label: string }> = {
-  planning:  { color: "#93c5fd", bg: "rgba(59,130,246,0.12)", border: "rgba(59,130,246,0.25)", icon: "edit_note",      label: "Planning" },
-  searching: { color: "#fcd34d", bg: "rgba(245,158,11,0.12)", border: "rgba(245,158,11,0.25)", icon: "search",         label: "Searching" },
-  reading:   { color: "#fdba74", bg: "rgba(249,115,22,0.12)", border: "rgba(249,115,22,0.25)", icon: "menu_book",      label: "Reading" },
-  analyzing: { color: "#d8b4fe", bg: "rgba(168,85,247,0.12)", border: "rgba(168,85,247,0.25)", icon: "psychology",     label: "Analyzing" },
-  writing:   { color: "#a5b4fc", bg: "rgba(99,102,241,0.12)",  border: "rgba(99,102,241,0.25)", icon: "draw",           label: "Writing" },
-  done:      { color: "#86efac", bg: "rgba(34,197,94,0.12)",  border: "rgba(34,197,94,0.25)",  icon: "check_circle",   label: "Done" },
-  failed:    { color: "#fca5a5", bg: "rgba(239,68,68,0.12)",  border: "rgba(239,68,68,0.25)",  icon: "error",          label: "Failed" },
-  cancelled: { color: "#9ca3af", bg: "rgba(107,114,128,0.12)", border: "rgba(107,114,128,0.25)", icon: "cancel",        label: "Cancelled" },
+type BadgeTone = "neutral" | "success" | "error" | "outline";
+
+const STATUS_CONFIG: Record<ResearchStatus, { tone: BadgeTone; icon: IconName; label: string }> = {
+  planning:  { tone: "neutral", icon: "edit_note",    label: "Planning" },
+  searching: { tone: "neutral", icon: "search",       label: "Searching" },
+  reading:   { tone: "neutral", icon: "menu_book",    label: "Reading" },
+  analyzing: { tone: "neutral", icon: "psychology",   label: "Analyzing" },
+  writing:   { tone: "neutral", icon: "draw",         label: "Writing" },
+  done:      { tone: "success", icon: "check_circle", label: "Done" },
+  failed:    { tone: "error",   icon: "error",        label: "Failed" },
+  cancelled: { tone: "outline", icon: "cancel",       label: "Cancelled" },
 };
 
 const ACTIVE_STATUSES: ResearchStatus[] = ["planning", "searching", "reading", "analyzing", "writing"];
 
-function Spinner({ size = "h-3.5 w-3.5" }: { size?: string }) {
-  return (
-    <svg className={`animate-spin ${size}`} viewBox="0 0 24 24">
-      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-    </svg>
-  );
-}
-
 function StatusBadge({ status }: { status: ResearchStatus }) {
   const config = STATUS_CONFIG[status] || STATUS_CONFIG.planning;
   return (
-    <span
-      className="inline-flex items-center gap-1.5 font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase px-2 py-0.5 rounded border"
-      style={{ background: config.bg, color: config.color, borderColor: config.border }}
-    >
-      <span className="material-symbols-outlined text-[12px]">{config.icon}</span>
+    <Badge tone={config.tone} icon={config.icon}>
       {config.label}
-    </span>
+    </Badge>
   );
 }
 
@@ -67,210 +65,31 @@ function ProgressBar({ round, totalRounds, status }: { round: number; totalRound
   const totalSteps = totalRounds * stepsInRound;
   const pct = totalSteps > 0 ? Math.min(100, Math.round((completedSteps / totalSteps) * 100)) : 0;
 
-  const config = STATUS_CONFIG[status] || STATUS_CONFIG.planning;
-
   return (
     <div className="w-full">
-      <div className="flex items-center justify-between mb-1">
-        <span className="text-[11px] font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>
-          {pct}%
-        </span>
+      <div className="mb-1.5 flex items-center justify-between text-[12.5px] text-fg-3">
+        <span>Progress</span>
+        <span className="font-medium text-fg-2 tabular">{pct}%</span>
       </div>
-      <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: "var(--bg-emphasis)" }}>
-        <div
-          className="h-full rounded-full transition-all duration-500"
-          style={{ width: `${pct}%`, background: config.color }}
-        />
+      <div
+        className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3"
+        role="progressbar"
+        aria-label="Research progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
-// --- Markdown rendering ---
-function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const nodes: React.ReactNode[] = [];
-  // Pattern: bold, italic, inline code, links
-  const pattern = /(\*\*(.+?)\*\*)|(\*(.+?)\*)|(`([^`]+?)`)|(\[([^\]]+?)\]\(([^)]+?)\))/g;
-  let lastIdx = 0;
-  let match;
-  let key = 0;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      nodes.push(text.slice(lastIdx, match.index));
-    }
-    if (match[1]) {
-      // bold
-      nodes.push(<strong key={key++}>{match[2]}</strong>);
-    } else if (match[3]) {
-      // italic
-      nodes.push(<em key={key++}>{match[4]}</em>);
-    } else if (match[5]) {
-      // inline code
-      nodes.push(
-        <code
-          key={key++}
-          className="font-[family-name:var(--font-mono)] text-[12px] px-1 py-0.5 rounded border"
-          style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}
-        >
-          {match[6]}
-        </code>
-      );
-    } else if (match[7]) {
-      // link
-      nodes.push(
-        <a
-          key={key++}
-          href={match[9]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="t-link"
-        >
-          {match[8]}
-        </a>
-      );
-    }
-    lastIdx = match.index + match[0].length;
-  }
-  if (lastIdx < text.length) {
-    nodes.push(text.slice(lastIdx));
-  }
-  return nodes;
-}
-
-function MarkdownReport({ text }: { text: string }) {
-  // Split on code blocks first
-  const parts = text.split(/(```[\s\S]*?```)/g);
-
+function ProgressTile({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="space-y-3 text-[14px] leading-[22px]">
-      {parts.map((part, i) => {
-        // Code block
-        if (part.startsWith("```")) {
-          const lines = part.slice(3, -3).split("\n");
-          const lang = lines[0]?.trim() || "";
-          const code = lang ? lines.slice(1).join("\n") : lines.join("\n");
-          return (
-            <pre
-              key={i}
-              className="border rounded p-3 text-[13px] leading-[20px] overflow-x-auto font-[family-name:var(--font-mono)]"
-              style={{ background: "var(--code-bg)", borderColor: "var(--border)", color: "var(--fg-secondary)" }}
-            >
-              {lang && (
-                <div
-                  className="text-[10px] tracking-[0.05em] font-bold uppercase mb-2"
-                  style={{ color: "var(--fg-muted)" }}
-                >
-                  {lang}
-                </div>
-              )}
-              {code}
-            </pre>
-          );
-        }
-
-        // Regular text — parse line by line
-        const lines = part.split("\n");
-        const elements: React.ReactNode[] = [];
-        let listBuffer: React.ReactNode[] = [];
-        let orderedBuffer: React.ReactNode[] = [];
-
-        function flushList() {
-          if (listBuffer.length > 0) {
-            elements.push(
-              <ul key={`ul-${elements.length}`} className="space-y-1 pl-4">
-                {listBuffer.map((item, idx) => (
-                  <li key={idx} className="list-disc" style={{ color: "var(--fg-secondary)" }}>
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            );
-            listBuffer = [];
-          }
-          if (orderedBuffer.length > 0) {
-            elements.push(
-              <ol key={`ol-${elements.length}`} className="space-y-1 pl-4">
-                {orderedBuffer.map((item, idx) => (
-                  <li key={idx} className="list-decimal" style={{ color: "var(--fg-secondary)" }}>
-                    {item}
-                  </li>
-                ))}
-              </ol>
-            );
-            orderedBuffer = [];
-          }
-        }
-
-        for (let j = 0; j < lines.length; j++) {
-          const line = lines[j];
-          const trimmed = line.trim();
-
-          if (!trimmed) {
-            flushList();
-            continue;
-          }
-
-          // Headings
-          const h1 = trimmed.match(/^#\s+(.+)/);
-          if (h1) {
-            flushList();
-            elements.push(
-              <h2 key={`h1-${j}`} className="text-[22px] leading-[28px] font-semibold mt-4 mb-1">
-                {renderInlineMarkdown(h1[1])}
-              </h2>
-            );
-            continue;
-          }
-          const h2 = trimmed.match(/^##\s+(.+)/);
-          if (h2) {
-            flushList();
-            elements.push(
-              <h3 key={`h2-${j}`} className="text-[18px] leading-[24px] font-semibold mt-3 mb-1">
-                {renderInlineMarkdown(h2[1])}
-              </h3>
-            );
-            continue;
-          }
-          const h3 = trimmed.match(/^###\s+(.+)/);
-          if (h3) {
-            flushList();
-            elements.push(
-              <h4 key={`h3-${j}`} className="text-[16px] leading-[22px] font-semibold mt-2 mb-1">
-                {renderInlineMarkdown(h3[1])}
-              </h4>
-            );
-            continue;
-          }
-
-          // Unordered list
-          const ul = trimmed.match(/^[-*]\s+(.+)/);
-          if (ul) {
-            if (orderedBuffer.length > 0) flushList();
-            listBuffer.push(<span key={j}>{renderInlineMarkdown(ul[1])}</span>);
-            continue;
-          }
-
-          // Ordered list
-          const ol = trimmed.match(/^\d+\.\s+(.+)/);
-          if (ol) {
-            if (listBuffer.length > 0) flushList();
-            orderedBuffer.push(<span key={j}>{renderInlineMarkdown(ol[1])}</span>);
-            continue;
-          }
-
-          // Regular paragraph
-          flushList();
-          elements.push(
-            <p key={`p-${j}`} style={{ color: "var(--fg-secondary)" }}>
-              {renderInlineMarkdown(trimmed)}
-            </p>
-          );
-        }
-
-        flushList();
-        return <div key={i}>{elements}</div>;
-      })}
+    <div className="min-w-0 rounded-xl border border-line bg-surface-2 px-3.5 py-3">
+      <dt className="text-[12.5px] text-fg-3">{label}</dt>
+      <dd className="mt-0.5 truncate text-[15px] font-semibold text-fg tabular">{value}</dd>
     </div>
   );
 }
@@ -284,6 +103,9 @@ export default function ResearchPage() {
   const [activeTask, setActiveTask] = useState<ResearchTask | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const queryInputRef = useRef<HTMLInputElement>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ResearchTask | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const { toast } = useToast();
 
   const loadTasks = useCallback(() => {
@@ -538,197 +360,176 @@ ${body}
       }
     }
     return Array.from(map.values()).sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      (a, b) => serverDate(b.created_at).getTime() - serverDate(a.created_at).getTime()
     );
   })();
 
   const isActiveRunning = activeTask && ACTIVE_STATUSES.includes(activeTask.status);
 
   return (
-    <div className="max-w-[1280px] mx-auto w-full flex flex-col gap-4">
-      {/* Page Header */}
-      <div>
-        <h2 className="text-[30px] leading-[36px] tracking-[-0.02em] font-semibold">Deep Research</h2>
-        <p className="text-[14px] leading-[20px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-          Run multi-step research tasks with web search, source analysis, and report generation.
-        </p>
-      </div>
+    <>
+      <PageHeader
+        title="Deep research"
+        description="Multi-round research with web search, source analysis and a written report with citations."
+      />
 
-      {/* Research Input */}
-      <form onSubmit={handleStart} className="t-card rounded-lg p-4">
-        <label
-          className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase block mb-2"
-          style={{ color: "var(--fg-secondary)" }}
-        >
-          Research Query
-        </label>
-        <div className="flex gap-2">
-          <div className="flex-1 relative">
-            <span
-              className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[20px]"
-              style={{ color: "var(--fg-muted)" }}
+      <div className="flex flex-col gap-6">
+        {/* Research input */}
+        <Card as="section">
+          <form onSubmit={handleStart}>
+            <Field
+              label="Research question"
+              hint={
+                isActiveRunning
+                  ? "A research task is already running. Wait for it to finish or cancel it before starting a new one."
+                  : undefined
+              }
             >
-              search
-            </span>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="t-input w-full rounded px-3 py-2.5 pl-10 text-[14px]"
-              placeholder="What would you like to research? e.g. 'Compare React Server Components vs traditional SSR approaches'"
-              disabled={!!isActiveRunning}
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={!query.trim() || starting || !!isActiveRunning}
-            className="t-btn text-[14px] font-medium px-5 py-2.5 rounded flex items-center gap-2 shadow-sm whitespace-nowrap disabled:opacity-50"
-          >
-            {starting && <Spinner />}
-            {starting ? "Starting..." : "Start Research"}
-          </button>
-        </div>
-        {isActiveRunning && (
-          <p className="text-[11px] mt-2" style={{ color: "var(--fg-muted)" }}>
-            A research task is already running. Wait for it to finish or cancel it before starting a new one.
-          </p>
-        )}
-      </form>
-
-      {/* Active Research Progress */}
-      {activeTask && ACTIVE_STATUSES.includes(activeTask.status) && (
-        <div
-          className="t-card rounded-lg p-5 space-y-4 border-l-4"
-          style={{ borderLeftColor: STATUS_CONFIG[activeTask.status]?.color || "var(--accent)" }}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="material-symbols-outlined text-[20px]" style={{ color: STATUS_CONFIG[activeTask.status]?.color }}>
-                  search
-                </span>
-                <span className="text-[14px] font-semibold truncate">Researching</span>
-                <StatusBadge status={activeTask.status} />
-              </div>
-              <p className="text-[13px] mt-1 line-clamp-2" style={{ color: "var(--fg-secondary)" }}>
-                &ldquo;{activeTask.query}&rdquo;
-              </p>
-            </div>
-            <button
-              onClick={() => handleCancel(activeTask.id)}
-              className="t-btn-ghost text-[12px] px-3 py-1.5 rounded transition-colors flex items-center gap-1.5 shrink-0"
-            >
-              <span className="material-symbols-outlined text-[14px]">cancel</span>
-              Cancel
-            </button>
-          </div>
-
-          {/* Progress Details */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div className="border rounded px-3 py-2" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-              <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-muted)" }}>
-                Status
-              </div>
-              <div className="text-[13px] mt-0.5 font-medium" style={{ color: STATUS_CONFIG[activeTask.status]?.color }}>
-                {STATUS_CONFIG[activeTask.status]?.label || activeTask.status}
-              </div>
-            </div>
-            <div className="border rounded px-3 py-2" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-              <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-muted)" }}>
-                Round
-              </div>
-              <div className="text-[13px] mt-0.5 font-medium">
-                {activeTask.round || 1}/{activeTask.total_rounds || 5}
-              </div>
-            </div>
-            <div className="border rounded px-3 py-2" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-              <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-muted)" }}>
-                Sources
-              </div>
-              <div className="text-[13px] mt-0.5 font-medium">
-                {activeTask.sources_count || 0} found
-              </div>
-            </div>
-          </div>
-
-          <ProgressBar
-            round={activeTask.round || 1}
-            totalRounds={activeTask.total_rounds || 5}
-            status={activeTask.status}
-          />
-        </div>
-      )}
-
-      {/* Research History */}
-      <div className="t-card rounded-xl overflow-hidden flex flex-col">
-        <div
-          className="px-4 py-2 border-b flex justify-between items-center"
-          style={{ borderColor: "var(--border)", background: "var(--bg-muted)" }}
-        >
-          <h3 className="text-[12px] leading-[18px] font-semibold">Research History</h3>
-          <span className="text-[11px] font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>
-            {sortedTasks.length} {sortedTasks.length === 1 ? "task" : "tasks"}
-          </span>
-        </div>
-
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-16" style={{ color: "var(--fg-muted)" }}>
-            <Spinner size="h-5 w-5" />
-            <p className="text-[14px] mt-3">Loading research tasks...</p>
-          </div>
-        ) : sortedTasks.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16" style={{ color: "var(--fg-muted)" }}>
-            <span className="material-symbols-outlined text-[48px] mb-3">science</span>
-            <p className="text-[14px]">No research tasks yet.</p>
-            <p className="text-[12px] mt-1">Enter a query above to start your first deep research.</p>
-          </div>
-        ) : (
-          <div className="divide-y" style={{ borderColor: "var(--border)" }}>
-            {sortedTasks.map((task) => {
-              const isExpanded = expandedId === task.id;
-              const isRunning = ACTIVE_STATUSES.includes(task.status);
-              const displayTask = activeTask?.id === task.id ? activeTask : task;
-
-              return (
-                <div key={task.id}>
-                  {/* Task Row */}
-                  <div
-                    className="group px-4 py-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
-                    onClick={async () => {
-                      if (isExpanded) { setExpandedId(null); return; }
-                      setExpandedId(task.id);
-                      if (task.status === "done" && !task.report) {
-                        try {
-                          const full = await research.get(task.id);
-                          setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, report: full.report, sources: full.sources } : t));
-                        } catch { /* ignore */ }
-                      }
-                    }}
+              {({ id, describedBy }) => (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="min-w-0 flex-1">
+                    <Input
+                      ref={queryInputRef}
+                      id={id}
+                      aria-describedby={describedBy}
+                      icon="search"
+                      inputSize="lg"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="e.g. Compare React Server Components with traditional SSR"
+                      disabled={!!isActiveRunning}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    icon="travel_explore"
+                    loading={starting}
+                    disabled={!query.trim() || starting || !!isActiveRunning}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    {starting ? "Starting…" : "Start research"}
+                  </Button>
+                </div>
+              )}
+            </Field>
+          </form>
+        </Card>
+
+        {/* Active research progress */}
+        {activeTask && ACTIVE_STATUSES.includes(activeTask.status) && (
+          <Card as="section">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-fg-2">
+                  <Spinner size={18} />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-[15px] font-semibold text-fg">Researching</h2>
+                    <StatusBadge status={activeTask.status} />
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[14px] leading-relaxed text-fg-2">
+                    &ldquo;{activeTask.query}&rdquo;
+                  </p>
+                </div>
+              </div>
+              <div className="pl-[52px] sm:pl-0">
+                <Button size="sm" variant="secondary" icon="cancel" onClick={() => handleCancel(activeTask.id)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+
+            <dl className="mt-5 grid grid-cols-3 gap-2 sm:gap-3" aria-live="polite">
+              <ProgressTile
+                label="Status"
+                value={STATUS_CONFIG[activeTask.status]?.label || activeTask.status}
+              />
+              <ProgressTile label="Round" value={`${activeTask.round || 1}/${activeTask.total_rounds || 5}`} />
+              <ProgressTile label="Sources" value={`${activeTask.sources_count || 0} found`} />
+            </dl>
+
+            <div className="mt-5">
+              <ProgressBar
+                round={activeTask.round || 1}
+                totalRounds={activeTask.total_rounds || 5}
+                status={activeTask.status}
+              />
+            </div>
+          </Card>
+        )}
+
+        {/* Research history */}
+        <Card as="section" padded={false} className="overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4 sm:px-6">
+            <h2 className="text-[15px] font-semibold text-fg">Research history</h2>
+            <span className="text-[13px] text-fg-3 tabular">
+              {sortedTasks.length} {sortedTasks.length === 1 ? "task" : "tasks"}
+            </span>
+          </div>
+
+          {loading ? (
+            <LoadingState label="Loading research tasks…" />
+          ) : sortedTasks.length === 0 ? (
+            <EmptyState
+              icon="science"
+              title="No research yet"
+              description="Enter a question above to start your first deep research."
+            />
+          ) : (
+            <ul className="divide-y divide-line">
+              {sortedTasks.map((task) => {
+                const isExpanded = expandedId === task.id;
+                const isRunning = ACTIVE_STATUSES.includes(task.status);
+                const displayTask = activeTask?.id === task.id ? activeTask : task;
+
+                const toggleExpanded = async () => {
+                  if (isExpanded) { setExpandedId(null); return; }
+                  setExpandedId(task.id);
+                  if (task.status === "done" && !task.report) {
+                    try {
+                      const full = await research.get(task.id);
+                      setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, report: full.report, sources: full.sources } : t));
+                    } catch { /* ignore */ }
+                  }
+                };
+
+                return (
+                  <li key={task.id}>
+                    {/* Task row */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      className="flex cursor-pointer items-start gap-3 px-5 py-4 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 sm:px-6"
+                      onClick={toggleExpanded}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleExpanded();
+                        }
+                      }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                           <StatusBadge status={displayTask.status} />
                           {displayTask.round && displayTask.total_rounds && (
-                            <span
-                              className="text-[10px] font-[family-name:var(--font-mono)] tracking-[0.05em] font-bold uppercase"
-                              style={{ color: "var(--fg-muted)" }}
-                            >
+                            <span className="text-[12.5px] text-fg-3 tabular">
                               Round {displayTask.round}/{displayTask.total_rounds}
                             </span>
                           )}
                           {(displayTask.sources_count ?? 0) > 0 && (
-                            <span
-                              className="flex items-center gap-1 text-[10px] font-[family-name:var(--font-mono)] tracking-[0.05em] font-bold uppercase"
-                              style={{ color: "var(--fg-muted)" }}
-                            >
-                              <span className="material-symbols-outlined text-[12px]">link</span>
+                            <span className="inline-flex items-center gap-1 text-[12.5px] text-fg-3 tabular">
+                              <Icon name="link" size={13} />
                               {displayTask.sources_count} sources
                             </span>
                           )}
                         </div>
-                        <p className="text-[14px] leading-[20px] line-clamp-2">{displayTask.query}</p>
-                        <p className="text-[11px] mt-1 font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>
-                          {new Date(displayTask.created_at).toLocaleDateString("en-US", {
+                        <p className="line-clamp-2 text-[14.5px] leading-snug text-fg">{displayTask.query}</p>
+                        <p className="mt-1 text-[12.5px] text-fg-3">
+                          {serverDate(displayTask.created_at).toLocaleDateString("en-US", {
                             month: "short",
                             day: "2-digit",
                             year: "numeric",
@@ -738,197 +539,219 @@ ${body}
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex shrink-0 items-center gap-1">
                         {isRunning && (
-                          <button
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon="cancel"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleCancel(task.id);
                             }}
-                            className="text-[12px] px-2 py-1 rounded transition-colors flex items-center gap-1 hover:bg-[#fca5a5]/10"
-                            style={{ color: "var(--fg-secondary)" }}
                           >
-                            <span className="material-symbols-outlined text-[14px]">cancel</span>
                             Cancel
-                          </button>
+                          </Button>
                         )}
-                        <span
-                          className={`material-symbols-outlined text-[18px] transition-transform ${isExpanded ? "rotate-180" : ""}`}
-                          style={{ color: "var(--fg-muted)" }}
-                        >
-                          expand_more
+                        <span className="grid h-8 w-8 place-items-center text-fg-3">
+                          <Icon
+                            name="expand_more"
+                            size={18}
+                            className={cx("transition-transform duration-200", isExpanded && "rotate-180")}
+                          />
                         </span>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Expanded Content */}
-                  {isExpanded && (
-                    <div className="px-4 pb-4 space-y-4">
-                      {/* Error message */}
-                      {displayTask.error && (
-                        <div
-                          className="border rounded-lg px-4 py-3 text-[13px]"
-                          style={{ background: "rgba(239,68,68,0.08)", borderColor: "rgba(239,68,68,0.2)", color: "#fca5a5" }}
-                        >
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="material-symbols-outlined text-[16px]">error</span>
-                            <span className="font-semibold">Error</span>
-                          </div>
-                          {displayTask.error}
-                        </div>
-                      )}
-
-                      {/* Running indicator */}
-                      {isRunning && activeTask?.id === task.id && (
-                        <ProgressBar
-                          round={activeTask.round || 1}
-                          totalRounds={activeTask.total_rounds || 5}
-                          status={activeTask.status}
-                        />
-                      )}
-
-                      {/* Report */}
-                      {displayTask.report && (
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between">
-                            <div
-                              className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase"
-                              style={{ color: "var(--fg-secondary)" }}
-                            >
-                              Research Report
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={(e) => { e.stopPropagation(); copyReport(displayTask.report!); }}
-                                className="t-btn-ghost text-[12px] px-2 py-1 rounded transition-colors flex items-center gap-1"
-                              >
-                                <span className="material-symbols-outlined text-[14px]">content_copy</span>
-                                {copiedReport ? "Copied!" : "Copy"}
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); downloadPdf(displayTask.query, displayTask.report!); }}
-                                className="t-btn-ghost text-[12px] px-2 py-1 rounded transition-colors flex items-center gap-1"
-                              >
-                                <span className="material-symbols-outlined text-[14px]">download</span>
-                                PDF
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); if (confirm("Delete this research?")) handleDelete(task.id); }}
-                                className="text-[12px] px-2 py-1 rounded transition-colors flex items-center gap-1 hover:bg-white/5"
-                                style={{ color: "var(--error)" }}
-                              >
-                                <span className="material-symbols-outlined text-[14px]">delete</span>
-                                Delete
-                              </button>
-                            </div>
-                          </div>
-                          <div
-                            className="border rounded-lg p-5 overflow-x-auto"
-                            style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}
-                          >
-                            <MarkdownReport text={displayTask.report} />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Sources */}
-                      {displayTask.sources && displayTask.sources.length > 0 && (
-                        <div>
-                          <div
-                            className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase mb-2"
-                            style={{ color: "var(--fg-secondary)" }}
-                          >
-                            Sources ({displayTask.sources.length})
-                          </div>
-                          <div className="border rounded-lg overflow-hidden" style={{ borderColor: "var(--border)" }}>
-                            {displayTask.sources.map((src, idx) => (
-                              <a
-                                key={idx}
-                                href={src.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-2 px-3 py-2 hover:bg-white/[0.03] transition-colors border-b last:border-b-0"
-                                style={{ borderColor: "var(--border)" }}
-                              >
-                                <span
-                                  className="material-symbols-outlined text-[14px] shrink-0"
-                                  style={{ color: "var(--accent)" }}
+                    {/* Expanded content */}
+                    {isExpanded && (
+                      <div className="space-y-5 px-5 pb-5 sm:px-6">
+                        {displayTask.error && (
+                          <Notice
+                            tone="error"
+                            title="Research failed"
+                            action={
+                              !isActiveRunning ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  icon="edit"
+                                  onClick={() => {
+                                    setQuery(displayTask.query);
+                                    queryInputRef.current?.focus();
+                                    queryInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                  }}
                                 >
-                                  open_in_new
-                                </span>
-                                <div className="flex-1 min-w-0">
-                                  <div className="text-[13px] truncate" style={{ color: "var(--accent)" }}>
-                                    {src.title || src.url}
-                                  </div>
-                                  {src.title && (
-                                    <div
-                                      className="text-[11px] font-[family-name:var(--font-mono)] truncate"
-                                      style={{ color: "var(--fg-muted)" }}
-                                    >
-                                      {src.url}
-                                    </div>
-                                  )}
-                                </div>
-                                <span
-                                  className="font-[family-name:var(--font-mono)] text-[10px] shrink-0"
-                                  style={{ color: "var(--fg-muted)" }}
+                                  Edit and retry
+                                </Button>
+                              ) : undefined
+                            }
+                          >
+                            {displayTask.error}
+                          </Notice>
+                        )}
+
+                        {/* Running indicator */}
+                        {isRunning && activeTask?.id === task.id && (
+                          <ProgressBar
+                            round={activeTask.round || 1}
+                            totalRounds={activeTask.total_rounds || 5}
+                            status={activeTask.status}
+                          />
+                        )}
+
+                        {/* Report */}
+                        {displayTask.report && (
+                          <div>
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-[14px] font-semibold text-fg">Research report</h3>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  icon={copiedReport ? "check" : "content_copy"}
+                                  onClick={(e) => { e.stopPropagation(); copyReport(displayTask.report!); }}
                                 >
-                                  [{idx + 1}]
-                                </span>
-                              </a>
-                            ))}
+                                  {copiedReport ? "Copied" : "Copy"}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  icon="download"
+                                  onClick={(e) => { e.stopPropagation(); downloadPdf(displayTask.query, displayTask.report!); }}
+                                >
+                                  PDF
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger-ghost"
+                                  icon="delete"
+                                  onClick={(e) => { e.stopPropagation(); setDeleteTarget(task); }}
+                                >
+                                  Delete
+                                </Button>
+                              </div>
+                            </div>
+                            <div className="overflow-x-auto rounded-xl border border-line bg-panel p-5 sm:p-6">
+                              <Markdown text={displayTask.report} sources={displayTask.sources?.map((s) => s.url)} />
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {/* Loading placeholder for in-progress with no report yet */}
-                      {isRunning && !displayTask.report && (
-                        <div className="flex items-center gap-3 py-6 justify-center" style={{ color: "var(--fg-muted)" }}>
-                          <Spinner size="h-4 w-4" />
-                          <span className="text-[13px]">Researching... report will appear here when ready.</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                        {/* Sources */}
+                        {displayTask.sources && displayTask.sources.length > 0 && (
+                          <div>
+                            <h3 className="mb-2 text-[14px] font-semibold text-fg">
+                              Sources <span className="font-normal text-fg-3">({displayTask.sources.length})</span>
+                            </h3>
+                            <ol className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+                              {displayTask.sources.map((src, idx) => (
+                                <li key={idx}>
+                                  <a
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex min-h-11 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2"
+                                  >
+                                    <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md border border-line bg-surface-2 px-1 text-[12px] font-medium text-fg-2 tabular">
+                                      {idx + 1}
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block truncate text-[13.5px] font-medium text-fg">
+                                        {src.title || src.url}
+                                      </span>
+                                      {src.title && (
+                                        <span className="block truncate text-[12px] text-fg-3">{src.url}</span>
+                                      )}
+                                    </span>
+                                    <Icon name="open_in_new" size={14} className="text-fg-3" />
+                                  </a>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
 
-      {/* Bottom info cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="t-card rounded-lg p-4">
-          <div className="flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] mt-0.5" style={{ color: "var(--accent)" }}>
-              info
-            </span>
-            <div>
-              <h3 className="text-[14px] leading-[20px] font-semibold">How It Works</h3>
-              <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-                Deep Research runs multiple rounds of web search, reads and analyzes sources, then synthesizes a
-                comprehensive report with citations. Each round refines the search based on findings.
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="t-card rounded-lg p-4">
-          <div className="flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] mt-0.5" style={{ color: "var(--accent)" }}>
-              tips_and_updates
-            </span>
-            <div>
-              <h3 className="text-[14px] leading-[20px] font-semibold">Tips for Better Results</h3>
-              <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-                Be specific in your query. Include context like time period, domain, or comparison criteria. For example:
-                &ldquo;Compare PostgreSQL vs MySQL performance for write-heavy workloads in 2024&rdquo;.
-              </p>
-            </div>
-          </div>
+                        {/* Placeholder while the report is being written */}
+                        {isRunning && !displayTask.report && (
+                          <div className="flex items-center justify-center gap-2.5 py-6 text-[13.5px] text-fg-3">
+                            <Spinner size={15} />
+                            Researching. The report will appear here when it&rsquo;s ready.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+
+        {/* Info */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader
+              icon="info"
+              title="How it works"
+              description="Deep research runs several rounds of web search, reads and analyzes the sources, then writes a report with citations. Each round refines the search based on what it found."
+            />
+          </Card>
+          <Card>
+            <CardHeader
+              icon="tips_and_updates"
+              title="Tips for better results"
+              description={
+                <>
+                  Be specific. Add context such as a time period, a domain or comparison criteria, for example
+                  &ldquo;Compare PostgreSQL vs MySQL performance for write-heavy workloads in 2024&rdquo;.
+                </>
+              }
+            />
+          </Card>
         </div>
       </div>
-    </div>
+
+      {/* Delete confirmation (replaces window.confirm) */}
+      <Dialog
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        dismissible={!deleting}
+        size="sm"
+        tone="danger"
+        icon="delete"
+        title="Delete this research?"
+        description={
+          <>
+            The report and sources for <span className="font-medium text-fg">&ldquo;{deleteTarget?.query}&rdquo;</span>{" "}
+            will be removed.
+          </>
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon="delete"
+              loading={deleting}
+              onClick={async () => {
+                if (!deleteTarget) return;
+                setDeleting(true);
+                try {
+                  await handleDelete(deleteTarget.id);
+                } finally {
+                  setDeleting(false);
+                  setDeleteTarget(null);
+                }
+              }}
+            >
+              Delete research
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }

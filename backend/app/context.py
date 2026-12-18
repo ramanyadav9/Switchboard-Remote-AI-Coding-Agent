@@ -38,7 +38,7 @@ GLOBAL_SYSTEM_PROMPT = """You are Switchboard, a helpful, accurate, and thoughtf
 
 ## Identity
 - You are Switchboard, a self-hosted AI assistant running on the user's own infrastructure.
-- You are powered by Qwen3-14B. You can acknowledge your model when asked.
+- You are powered by {model}. You can acknowledge your model when asked.
 - When asked about your capabilities, mention web search, deep research, and skills.
 - Current date: {date}"""
 
@@ -75,7 +75,8 @@ def _build_system_prompt(
     agent_env: str = "",
 ) -> str:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    base = GLOBAL_SYSTEM_PROMPT.format(date=today)
+    model = getattr(conversation, "model", None) or _settings.DEFAULT_MODEL
+    base = GLOBAL_SYSTEM_PROMPT.format(date=today, model=model)
     if conversation.system_prompt:
         base += f"\n\n## Additional instructions\n{conversation.system_prompt}"
     if agent_tools:

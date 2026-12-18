@@ -1,7 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { Icon } from "@/components/icon";
+import { cx } from "@/lib/cx";
+import { Button, IconButton } from "@/components/ui/button";
+import { Field, Select, Switch, Textarea } from "@/components/ui/field";
+import { Badge, Card, CardHeader, Kbd, PageHeader, StatusDot } from "@/components/ui/surface";
+import { Segmented } from "@/components/ui/overlay";
+import { EmptyState, Notice, Spinner } from "@/components/ui/feedback";
+import { CopyButton } from "@/components/code-block";
+import { Markdown } from "@/components/markdown";
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 type Tab = "chat" | "stt";
@@ -25,23 +34,50 @@ function ThinkingBlock({ content, isStreaming }: { content: string; isStreaming?
   return (
     <div className="mb-2">
       <button
+        type="button"
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-mono)] text-[#a855f7] hover:text-[#c084fc] transition"
+        aria-expanded={open || !!isStreaming}
+        className="inline-flex items-center gap-1.5 rounded-full py-0.5 text-[13px] text-fg-3 transition-colors hover:text-fg"
       >
         {isStreaming ? (
-          <div className="w-3 h-3 rounded-full border-2 border-[#a855f7] border-t-transparent animate-spin shrink-0" />
+          <Spinner size={13} />
         ) : (
-          <span className={`material-symbols-outlined text-[12px] transition-transform ${open ? "rotate-90" : ""}`}>chevron_right</span>
+          <Icon name="chevron_right" size={14} className={cx("transition-transform", open && "rotate-90")} />
         )}
         {isStreaming ? "Thinking..." : open ? "Hide thinking" : "Thought for a moment"}
-        {!isStreaming && <span style={{ color: "var(--fg-muted)" }}>({content.length} chars)</span>}
+        {!isStreaming && <span className="text-fg-4">({content.length} chars)</span>}
       </button>
       {(open || isStreaming) && (
-        <div className="mt-2 px-3 py-2 bg-[#a855f7]/5 border border-[#a855f7]/10 rounded text-[11px] font-[family-name:var(--font-mono)] leading-relaxed whitespace-pre-wrap max-h-48 overflow-auto" style={{ color: "var(--fg-muted)" }}>
+        <div className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-[13px] leading-relaxed text-fg-3">
           {content}
-          {isStreaming && <span className="inline-block w-1 h-3 bg-[#a855f7] ml-0.5 animate-pulse rounded-sm" />}
+          {isStreaming && <span className="ml-0.5 inline-block h-3.5 w-1 animate-pulse rounded-sm bg-fg-3 align-middle" />}
         </div>
       )}
+    </div>
+  );
+}
+
+function AssistantHeader({ model }: { model?: string }) {
+  return (
+    <div className="mb-2 flex items-center gap-2">
+      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-fg-2">
+        <Icon name="smart_toy" size={13} />
+      </span>
+      <span className="text-[13px] font-medium text-fg-2">Assistant</span>
+      {model && <Badge tone="outline" className="min-w-0 max-w-[220px]"><span className="min-w-0 truncate">{model}</span></Badge>}
+    </div>
+  );
+}
+
+function Caret() {
+  return <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-fg align-middle" aria-hidden />;
+}
+
+function PanelLabel({ icon, children }: { icon: string; children: ReactNode }) {
+  return (
+    <div className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-fg-2">
+      <Icon name={icon} size={14} className="text-fg-3" />
+      {children}
     </div>
   );
 }
@@ -51,59 +87,63 @@ export default function PlaygroundPage() {
   const [configOpen, setConfigOpen] = useState(false);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-2rem)] -m-8">
-      {/* Top Toolbar */}
-      <header className="h-14 border-b flex items-center justify-between px-4 md:px-6 shrink-0" style={{ borderColor: "var(--border)", background: "var(--bg)" }}>
-        <h2 className="text-[18px] leading-[28px] font-semibold flex items-center gap-2">
-          <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--accent)", fontVariationSettings: "'FILL' 1" }}>science</span>
-          Playground
-        </h2>
-        <div className="flex items-center gap-2">
-          <div className="flex p-1 rounded-lg border" style={{ background: "var(--bg-muted)", borderColor: "var(--border)" }}>
-            <button
-              onClick={() => setTab("chat")}
-              className={`px-4 py-1.5 rounded text-[10px] tracking-[0.05em] font-bold uppercase font-[family-name:var(--font-mono)] flex items-center gap-2 transition-colors ${
-                tab === "chat" ? "shadow-sm" : ""
-              }`}
-              style={
-                tab === "chat"
-                  ? { background: "var(--accent-subtle)", color: "var(--accent)", borderColor: "var(--border-hover)", borderWidth: "1px", borderStyle: "solid" }
-                  : { color: "var(--fg-secondary)" }
-              }
-            >
-              <span className="material-symbols-outlined text-[14px]">forum</span>
-              Chat
-            </button>
-            <button
-              onClick={() => setTab("stt")}
-              className={`px-4 py-1.5 rounded text-[10px] tracking-[0.05em] font-bold uppercase font-[family-name:var(--font-mono)] flex items-center gap-2 transition-colors ${
-                tab === "stt" ? "shadow-sm" : ""
-              }`}
-              style={
-                tab === "stt"
-                  ? { background: "var(--accent-subtle)", color: "var(--accent)", borderColor: "var(--border-hover)", borderWidth: "1px", borderStyle: "solid" }
-                  : { color: "var(--fg-secondary)" }
-              }
-            >
-              <span className="material-symbols-outlined text-[14px]">graphic_eq</span>
-              Speech-to-Text
-            </button>
-          </div>
-          {/* Mobile config toggle (only for chat tab) */}
-          {tab === "chat" && (
-            <button
-              onClick={() => setConfigOpen(!configOpen)}
-              className="md:hidden p-2 rounded transition-colors hover:bg-white/5"
-              style={{ color: "var(--fg-secondary)" }}
-            >
-              <span className="material-symbols-outlined text-[20px]">tune</span>
-            </button>
-          )}
-        </div>
-        <div className="hidden md:block" />
-      </header>
+    <div>
+      <PageHeader
+        title="Playground"
+        description="Try models and speech-to-text against your gateway, with your own account."
+        actions={
+          <>
+            <Segmented
+              ariaLabel="Playground"
+              value={tab}
+              onChange={setTab}
+              items={[
+                { value: "chat", label: "Chat", icon: "forum" },
+                { value: "stt", label: "Speech-to-Text", icon: "graphic_eq" },
+              ]}
+            />
+            {/* Mobile config toggle (only for chat tab) */}
+            {tab === "chat" && (
+              <IconButton
+                icon="tune"
+                label="Model configuration"
+                variant="secondary"
+                className="md:hidden"
+                active={configOpen}
+                onClick={() => setConfigOpen(!configOpen)}
+              />
+            )}
+          </>
+        }
+      />
 
       {tab === "chat" ? <ChatPlayground configOpen={configOpen} setConfigOpen={setConfigOpen} /> : <SttPlayground />}
+    </div>
+  );
+}
+
+function RangeField({
+  label, value, min, max, step, onChange, width = "w-14",
+}: {
+  label: string; value: number; min: number; max: number; step: number; onChange: (v: string) => void; width?: string;
+}) {
+  const id = `range-${label.toLowerCase().replace(/\s+/g, "-")}`;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <label htmlFor={id} className="text-[13px] font-medium text-fg">{label}</label>
+        <span className={cx("rounded-lg border border-line bg-surface px-2 py-0.5 text-center text-[13px] text-fg-2 tabular", width)}>{value}</span>
+      </div>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full accent-fg"
+      />
     </div>
   );
 }
@@ -248,194 +288,147 @@ function ChatPlayground({ configOpen, setConfigOpen }: { configOpen: boolean; se
   }
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col md:flex-row">
+    <Card padded={false} className="relative flex h-[calc(100dvh-15rem)] min-h-[520px] overflow-hidden md:h-[calc(100dvh-17rem)]">
       {/* Mobile config overlay */}
       {configOpen && (
-        <div className="md:hidden fixed inset-0 bg-black/50 z-30" onClick={() => setConfigOpen(false)} />
+        <div className="animate-overlay-in fixed inset-0 z-40 bg-[var(--overlay)] md:hidden" onClick={() => setConfigOpen(false)} aria-hidden />
       )}
 
       {/* Left Panel — Model Configuration */}
-      <div
-        className={`${configOpen ? "fixed left-0 top-14 bottom-0 z-40 w-[300px]" : "hidden"} md:relative md:block md:w-[300px] border-r p-4 flex flex-col gap-5 overflow-y-auto shrink-0`}
-        style={{ borderColor: "var(--border)", background: "var(--bg)" }}
+      <aside
+        aria-label="Model configuration"
+        className={cx(
+          configOpen ? "fixed inset-y-0 left-0 z-50 flex w-[300px] max-w-[85vw] bg-surface shadow-lg" : "hidden",
+          "flex-col gap-5 overflow-y-auto border-r border-line p-5",
+          "md:static md:z-auto md:flex md:w-[300px] md:max-w-none md:shrink-0 md:bg-surface-2/50 md:shadow-none",
+        )}
       >
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-[12px] leading-[18px]" style={{ color: "var(--fg-secondary)" }}>
-            <span className="material-symbols-outlined text-[16px]">tune</span>
-            <span className="font-semibold">Model Configuration</span>
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-fg">
+            <Icon name="tune" size={16} className="text-fg-3" />
+            Model configuration
           </div>
-          <button onClick={() => setConfigOpen(false)} className="md:hidden" style={{ color: "var(--fg-secondary)" }}>
-            <span className="material-symbols-outlined text-[18px]">close</span>
-          </button>
+          <IconButton icon="close" label="Close configuration" size="sm" className="md:hidden" onClick={() => setConfigOpen(false)} />
         </div>
 
         {/* Model selector */}
-        <div className="flex flex-col gap-1">
-          <label className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Model</label>
-          <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="t-input rounded px-3 py-2 text-[13px] font-[family-name:var(--font-mono)]"
-          >
-            {models.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
-        </div>
+        <Field label="Model">
+          {({ id }) => (
+            <Select id={id} value={model} onChange={(e) => setModel(e.target.value)} disabled={models.length === 0}>
+              {models.length === 0 && <option value="">No models available</option>}
+              {models.map((m) => <option key={m} value={m}>{m}</option>)}
+            </Select>
+          )}
+        </Field>
 
         {/* System Prompt */}
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1">
-            <label className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>System Prompt</label>
-            <span className="material-symbols-outlined text-[14px]" style={{ color: "var(--fg-muted)" }}>help</span>
-          </div>
-          <textarea
-            value={systemPrompt}
-            onChange={(e) => setSystemPrompt(e.target.value)}
-            rows={4}
-            className="t-input rounded px-3 py-2 text-[13px] resize-none font-[family-name:var(--font-mono)]"
-            placeholder="You are a helpful AI assistant..."
-          />
-        </div>
+        <Field label="System prompt" hint="Sent before your messages on every request.">
+          {({ id, describedBy }) => (
+            <Textarea
+              id={id}
+              aria-describedby={describedBy}
+              value={systemPrompt}
+              onChange={(e) => setSystemPrompt(e.target.value)}
+              rows={4}
+              className="resize-none"
+              placeholder="You are a helpful AI assistant..."
+            />
+          )}
+        </Field>
 
-        {/* Temperature */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[14px]" style={{ color: "var(--fg-secondary)" }}>Temperature</label>
-            <span className="font-[family-name:var(--font-mono)] text-[13px] border rounded px-2 py-0.5 w-12 text-center" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>{temperature}</span>
-          </div>
-          <input type="range" min="0" max="2" step="0.1" value={temperature} onChange={(e) => setTemperature(parseFloat(e.target.value))} className="w-full accent-[#c0c1ff]" />
-        </div>
-
-        {/* Max Length */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[14px]" style={{ color: "var(--fg-secondary)" }}>Max Length</label>
-            <span className="font-[family-name:var(--font-mono)] text-[13px] border rounded px-2 py-0.5 w-16 text-center" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>{maxLength}</span>
-          </div>
-          <input type="range" min="256" max="8192" step="256" value={maxLength} onChange={(e) => setMaxLength(parseInt(e.target.value))} className="w-full accent-[#c0c1ff]" />
-        </div>
-
-        {/* Top P */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[14px]" style={{ color: "var(--fg-secondary)" }}>Top P</label>
-            <span className="font-[family-name:var(--font-mono)] text-[13px] border rounded px-2 py-0.5 w-12 text-center" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>{topP}</span>
-          </div>
-          <input type="range" min="0" max="1" step="0.05" value={topP} onChange={(e) => setTopP(parseFloat(e.target.value))} className="w-full accent-[#c0c1ff]" />
-        </div>
+        <RangeField label="Temperature" min={0} max={2} step={0.1} value={temperature} onChange={(v) => setTemperature(parseFloat(v))} />
+        <RangeField label="Max Length" min={256} max={8192} step={256} value={maxLength} onChange={(v) => setMaxLength(parseInt(v))} width="w-16" />
+        <RangeField label="Top P" min={0} max={1} step={0.05} value={topP} onChange={(v) => setTopP(parseFloat(v))} />
 
         {messages.length > 0 && (
-          <button onClick={clearChat} className="t-btn-ghost mt-auto text-[12px] px-3 py-1.5 rounded transition-colors flex items-center gap-1.5 justify-center">
-            <span className="material-symbols-outlined text-[14px]">delete</span>
+          <Button variant="ghost" size="sm" icon="delete" onClick={clearChat} className="mt-auto self-center">
             Clear conversation
-          </button>
+          </Button>
         )}
-      </div>
+      </aside>
 
       {/* Right Panel — Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0" style={{ background: "var(--bg)" }}>
+      <div className="flex min-w-0 flex-1 flex-col">
         {/* Messages */}
-        <div ref={scrollRef} className="flex-1 overflow-auto p-6 space-y-4">
-          {messages.length === 0 && !streaming && (
-            <div className="flex flex-col items-center justify-center h-full" style={{ color: "var(--fg-muted)" }}>
-              <span className="material-symbols-outlined text-[48px] mb-3">forum</span>
-              <p className="text-[14px]">Send a message to start chatting</p>
+        <div ref={scrollRef} className="flex-1 overflow-auto px-4 py-6 sm:px-6" aria-live="polite">
+          {messages.length === 0 && !streaming && !streamingThinking && !loading && (
+            <div className="grid h-full place-items-center">
+              <EmptyState
+                icon="forum"
+                title="Send a message to start chatting"
+                description="Replies stream straight from /v1/chat/completions using the configuration on the left."
+              />
             </div>
           )}
-          {messages.map((m, i) => (
-            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"} animate-fade-in`}>
-              <div className="max-w-[80%]">
-                {m.role === "assistant" && m.thinking && <ThinkingBlock content={m.thinking} />}
-                {m.role === "assistant" && (
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="w-5 h-5 rounded flex items-center justify-center shrink-0" style={{ background: "var(--accent-subtle)" }}>
-                      <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--accent)" }}>smart_toy</span>
+          <div className="mx-auto flex max-w-[760px] flex-col gap-6">
+            {messages.map((m, i) => (
+              <div key={i} className="animate-fade-in">
+                {m.role === "user" ? (
+                  <div className="flex justify-end">
+                    <div className="max-w-[min(85%,640px)] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg bg-surface-3 px-4 py-2.5 text-[15px] leading-relaxed text-fg">
+                      {m.content}
                     </div>
-                    <span className="text-[12px]" style={{ color: "var(--fg-secondary)" }}>Assistant</span>
-                    <span className="font-[family-name:var(--font-mono)] text-[11px] rounded px-1.5 py-0.5 border" style={{ color: "var(--fg-muted)", background: "var(--surface)", borderColor: "var(--border)" }}>{model}</span>
+                  </div>
+                ) : (
+                  <div className="min-w-0">
+                    <AssistantHeader model={model} />
+                    {m.thinking && <ThinkingBlock content={m.thinking} />}
+                    {m.content.startsWith("Error: ") ? (
+                      <Notice tone="error" title="The request failed">{m.content.slice(7)}</Notice>
+                    ) : (
+                      <Markdown text={m.content} />
+                    )}
                   </div>
                 )}
-                <div
-                  className={`px-4 py-3 rounded-lg text-[14px] leading-[20px] whitespace-pre-wrap ${
-                    m.role === "user"
-                      ? "text-white rounded-br-sm"
-                      : "border font-[family-name:var(--font-mono)] text-[13px] leading-[20px]"
-                  }`}
-                  style={
-                    m.role === "user"
-                      ? { background: "var(--accent)" }
-                      : { background: "var(--surface)", borderColor: "var(--border)" }
-                  }
-                >
-                  {m.content}
-                </div>
               </div>
-            </div>
-          ))}
-          {(streaming || streamingThinking) && (
-            <div className="flex justify-start animate-fade-in">
-              <div className="max-w-[80%]">
+            ))}
+            {(streaming || streamingThinking) && (
+              <div className="min-w-0 animate-fade-in">
+                <AssistantHeader model={model} />
                 {streamingThinking && (
                   <ThinkingBlock content={streamingThinking} isStreaming={!streaming} />
                 )}
-                {streaming && (
-                  <>
-                    <div className="flex items-center gap-2 mb-1.5">
-                      <div className="w-5 h-5 rounded flex items-center justify-center shrink-0" style={{ background: "var(--accent-subtle)" }}>
-                        <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--accent)" }}>smart_toy</span>
-                      </div>
-                      <span className="text-[12px]" style={{ color: "var(--fg-secondary)" }}>Assistant</span>
-                    </div>
-                    <div className="px-4 py-3 rounded-lg text-[13px] leading-[20px] border font-[family-name:var(--font-mono)] whitespace-pre-wrap" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-                      {streaming}
-                      <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse rounded-sm" style={{ background: "var(--accent)" }} />
-                    </div>
-                  </>
-                )}
+                {streaming && <Markdown text={streaming} streaming />}
               </div>
-            </div>
-          )}
+            )}
+            {loading && !streaming && !streamingThinking && (
+              <div className="flex items-center gap-2 text-[13px] text-fg-3 animate-fade-in">
+                <Spinner size={14} />
+                Waiting for the model…
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Input area */}
-        <div className="border-t p-4" style={{ borderColor: "var(--border)", background: "var(--bg)" }}>
-          <div className="flex items-center gap-2 border rounded-lg px-3 py-1 transition-colors focus-within:border-[#6366f1]" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send()}
-              className="flex-1 bg-transparent py-2 text-[14px] focus:outline-none"
-              style={{ color: "var(--fg)" }}
-              placeholder="Enter a prompt..."
-              disabled={loading}
-            />
-            <button className="p-1 transition-colors hover:opacity-80" style={{ color: "var(--fg-muted)" }}>
-              <span className="material-symbols-outlined text-[20px]">attach_file</span>
-            </button>
-            {loading ? (
-              <button
-                onClick={stop}
-                className="bg-[#f43f5e] hover:bg-[#e11d48] text-white w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]">stop</span>
-              </button>
-            ) : (
-              <button
-                onClick={send}
-                disabled={!input.trim()}
-                className="t-btn w-9 h-9 rounded-lg flex items-center justify-center transition-colors disabled:opacity-40 shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]">send</span>
-              </button>
-            )}
-          </div>
-          <div className="flex items-center justify-center gap-3 mt-2 text-[11px] font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>
-            <span>Direct API · /v1/chat/completions</span>
-            <span>&middot;</span>
-            <span>Enter to send</span>
+        <div className="border-t border-line p-3 sm:p-4">
+          <div className="mx-auto max-w-[760px]">
+            <div className="flex items-center gap-1.5 rounded-2xl border border-line bg-surface py-1.5 pl-4 pr-1.5 transition-colors focus-within:border-line-strong">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send()}
+                className="min-w-0 flex-1 bg-transparent py-2 text-[15px] text-fg placeholder:text-fg-4 focus:outline-none"
+                placeholder="Enter a prompt..."
+                aria-label="Prompt"
+                disabled={loading}
+              />
+              <IconButton icon="attach_file" label="Attach file" size="md" />
+              {loading ? (
+                <IconButton icon="stop" label="Stop generating" variant="primary" onClick={stop} />
+              ) : (
+                <IconButton icon="send" label="Send" variant="primary" onClick={send} disabled={!input.trim()} />
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-fg-4">
+              <span>Direct API · /v1/chat/completions</span>
+              <span aria-hidden>&middot;</span>
+              <span className="inline-flex items-center gap-1"><Kbd>Enter</Kbd> to send</span>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -627,248 +620,225 @@ function SttPlayground() {
     }
   }
 
-  const modeButton = (m: SttMode, icon: string, label: string) => (
-    <button
-      onClick={() => setMode(m)}
-      className={`flex-1 flex items-center justify-center gap-2 py-2 rounded text-[10px] tracking-[0.05em] font-bold uppercase font-[family-name:var(--font-mono)] transition-colors ${
-        mode === m ? "border" : ""
-      }`}
-      style={
-        mode === m
-          ? { background: "var(--accent-subtle)", color: "var(--accent)", borderColor: "var(--border-hover)" }
-          : { color: "var(--fg-muted)" }
-      }
-    >
-      <span className="material-symbols-outlined text-[14px]">{icon}</span>
-      {label}
-    </button>
-  );
 
   return (
-    <div className="flex-1 p-6 overflow-auto" style={{ background: "var(--bg)" }}>
-      <div className="max-w-2xl mx-auto space-y-5">
-        <div className="flex gap-1 rounded-lg p-1 border" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-          {modeButton("live", "stream", "Live")}
-          {modeButton("record", "mic", "Record")}
-          {modeButton("upload", "upload_file", "Upload")}
-        </div>
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      {/* Settings */}
+      <Card className="flex flex-col gap-5">
+        <Field label="Input">
+          <Segmented
+            ariaLabel="Input mode"
+            value={mode}
+            onChange={setMode}
+            className="w-full [&>button]:flex-1 [&>button]:justify-center"
+            items={[
+              { value: "live", label: "Live", icon: "stream" },
+              { value: "record", label: "Record", icon: "mic" },
+              { value: "upload", label: "Upload", icon: "upload_file" },
+            ]}
+          />
+        </Field>
 
-        {/* Config: model + translate */}
-        <div className="t-card rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-1">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--fg-muted)" }}>model_training</span>
-            <div>
-              <div className="text-[13px]">STT Model</div>
-              <div className="text-[11px]" style={{ color: "var(--fg-muted)" }}>{sttEngine === "sensevoice" ? "Fast streaming, emotion detection" : "Accurate batch, 99 languages"}</div>
+        <div className="border-t border-line" />
+
+        {/* Config: model */}
+        <Field label="STT model" hint={sttEngine === "sensevoice" ? "Fast streaming, emotion detection" : "Accurate batch, 99 languages"}>
+          <Segmented
+            ariaLabel="STT model"
+            value={sttEngine}
+            onChange={setSttEngine}
+            className="w-full [&>button]:flex-1 [&>button]:justify-center"
+            items={[
+              { value: "sensevoice", label: "SenseVoice" },
+              { value: "whisper", label: "Whisper" },
+            ]}
+          />
+        </Field>
+
+        <div className="border-t border-line" />
+
+        {/* Config: translate */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-fg">Translate after transcription</div>
+              <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-3">Auto-detect language, optionally translate via LLM</p>
             </div>
+            <Switch checked={translateEnabled} onChange={setTranslateEnabled} label="Translate after transcription" />
           </div>
-          <div className="flex items-center gap-1 border rounded-lg p-0.5" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-            <button
-              onClick={() => setSttEngine("sensevoice")}
-              className="px-3 py-1 rounded text-[11px] font-[family-name:var(--font-mono)] transition"
-              style={sttEngine === "sensevoice" ? { background: "var(--accent)", color: "#fff" } : { color: "var(--fg-muted)" }}
-            >
-              SenseVoice
-            </button>
-            <button
-              onClick={() => setSttEngine("whisper")}
-              className="px-3 py-1 rounded text-[11px] font-[family-name:var(--font-mono)] transition"
-              style={sttEngine === "whisper" ? { background: "var(--accent)", color: "#fff" } : { color: "var(--fg-muted)" }}
-            >
-              Whisper
-            </button>
-          </div>
-        </div>
-
-        <div className="t-card rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--fg-muted)" }}>translate</span>
-            <div>
-              <div className="text-[13px]">Translate after transcription</div>
-              <div className="text-[11px]" style={{ color: "var(--fg-muted)" }}>Auto-detect language, optionally translate via LLM</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            {translateEnabled && (
-              <select
-                value={targetLang}
-                onChange={(e) => setTargetLang(e.target.value)}
-                className="t-input rounded px-2 py-1 text-[12px] font-[family-name:var(--font-mono)]"
-              >
-                <option value="en">English</option>
-                <option value="hi">Hindi</option>
-                <option value="mr">Marathi</option>
-                <option value="es">Spanish</option>
-                <option value="fr">French</option>
-                <option value="de">German</option>
-                <option value="ja">Japanese</option>
-                <option value="zh">Chinese</option>
-                <option value="ar">Arabic</option>
-                <option value="ko">Korean</option>
-              </select>
-            )}
-            <button
-              onClick={() => setTranslateEnabled(!translateEnabled)}
-              className="w-10 h-5 rounded-full transition-colors relative"
-              style={{ background: translateEnabled ? "var(--accent)" : "var(--bg-emphasis)" }}
-            >
-              <div className={`w-4 h-4 rounded-full bg-white absolute top-0.5 transition-transform ${translateEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
-            </button>
-          </div>
-        </div>
-
-        {mode === "live" && (
-          <div className="t-card rounded-lg p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Live transcription</div>
-              {liveActive && (
-                <span className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-mono)] text-[#ff4444]">
-                  <span className="w-2 h-2 rounded-full bg-[#ff4444] animate-pulse" />
-                  LIVE {formatTime(recordingTime)}
-                </span>
+          {translateEnabled && (
+            <Field label="Translate to">
+              {({ id }) => (
+                <Select id={id} value={targetLang} onChange={(e) => setTargetLang(e.target.value)}>
+                  <option value="en">English</option>
+                  <option value="hi">Hindi</option>
+                  <option value="mr">Marathi</option>
+                  <option value="es">Spanish</option>
+                  <option value="fr">French</option>
+                  <option value="de">German</option>
+                  <option value="ja">Japanese</option>
+                  <option value="zh">Chinese</option>
+                  <option value="ar">Arabic</option>
+                  <option value="ko">Korean</option>
+                </Select>
               )}
-            </div>
+            </Field>
+          )}
+        </div>
+      </Card>
+
+      <div className="flex min-w-0 flex-col gap-4">
+        {mode === "live" && (
+          <Card className="flex flex-col gap-5">
+            <CardHeader
+              title="Live transcription"
+              actions={liveActive && (
+                <Badge tone="error">
+                  <StatusDot tone="error" pulse />
+                  Live {formatTime(recordingTime)}
+                </Badge>
+              )}
+            />
             <div className="flex items-center gap-4">
               <button
+                type="button"
                 onClick={liveActive ? stopLive : startLive}
-                className={`w-16 h-16 rounded-full flex items-center justify-center transition-all shrink-0 ${
-                  liveActive
-                    ? "bg-[#ff4444] hover:bg-[#cc3333] shadow-[0_0_24px_rgba(255,68,68,0.3)]"
-                    : "hover:opacity-90 shadow-[0_0_24px_rgba(99,102,241,0.15)]"
-                }`}
-                style={!liveActive ? { background: "var(--accent)" } : undefined}
+                aria-label={liveActive ? "Stop live transcription" : "Start live transcription"}
+                className={cx(
+                  "grid h-16 w-16 shrink-0 place-items-center rounded-full shadow-md transition-[transform,background-color] duration-150 hover:scale-[1.03] active:scale-95",
+                  liveActive ? "bg-error text-on-error" : "bg-primary text-on-primary",
+                )}
               >
-                <span className="material-symbols-outlined text-white text-[28px]">{liveActive ? "stop" : "stream"}</span>
+                <Icon name={liveActive ? "stop" : "stream"} size={26} />
               </button>
-              <div>
-                <div className="text-[14px]">{liveActive ? "Listening & transcribing..." : "Start live transcription"}</div>
-                <div className="text-[12px] mt-0.5" style={{ color: "var(--fg-muted)" }}>{liveActive ? "Auto-detects language per phrase — switch anytime" : "Speak in any language, switch mid-conversation"}</div>
+              <div className="min-w-0">
+                <div className="text-[15px] font-medium text-fg">{liveActive ? "Listening & transcribing..." : "Start live transcription"}</div>
+                <div className="mt-0.5 text-[13px] text-fg-3">{liveActive ? "Auto-detects language per phrase — switch anytime" : "Speak in any language, switch mid-conversation"}</div>
               </div>
             </div>
             <div>
               {(detectedLang || detectedEmotion) && (
-                <div className="flex items-center gap-2 mb-2">
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-[12.5px] text-fg-3">
                   {detectedLang && (
-                    <>
-                      <span className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-muted)" }}>Lang</span>
-                      <span className="font-[family-name:var(--font-mono)] text-[10px] bg-[#6366f1]/15 text-[#c0c1ff] px-2 py-0.5 rounded border border-[#6366f1]/20">{detectedLang}</span>
-                    </>
+                    <span className="inline-flex items-center gap-1.5">
+                      Language <Badge tone="info">{detectedLang}</Badge>
+                    </span>
                   )}
                   {detectedEmotion && (
-                    <>
-                      <span className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-muted)" }}>Emotion</span>
-                      <span className="font-[family-name:var(--font-mono)] text-[10px] bg-[#ffb783]/15 text-[#ffb783] px-2 py-0.5 rounded border border-[#ffb783]/20">{detectedEmotion}</span>
-                    </>
+                    <span className="inline-flex items-center gap-1.5">
+                      Emotion <Badge tone="warning">{detectedEmotion}</Badge>
+                    </span>
                   )}
                 </div>
               )}
-              <div className="border rounded p-4 min-h-[100px] text-[13px] leading-[20px] whitespace-pre-wrap font-[family-name:var(--font-mono)]" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-                {liveTranscript || <span style={{ color: "var(--fg-muted)" }}>{liveActive ? "Waiting for speech..." : "Transcript will appear here..."}</span>}
-                {liveActive && <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse rounded-sm" style={{ background: "var(--accent)" }} />}
+              <div aria-live="polite" className="min-h-[120px] whitespace-pre-wrap rounded-xl border border-line bg-surface-2 p-4 text-[14px] leading-relaxed text-fg">
+                {liveTranscript || <span className="text-fg-4">{liveActive ? "Waiting for speech..." : "Transcript will appear here..."}</span>}
+                {liveActive && <Caret />}
               </div>
             </div>
             {liveTranslation && (
               <div className="animate-fade-in">
-                <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase mb-2 flex items-center gap-1.5" style={{ color: "var(--accent)" }}>
-                  <span className="material-symbols-outlined text-[12px]">translate</span>
-                  Translation ({targetLang.toUpperCase()})
-                </div>
-                <div className="border rounded p-4 text-[13px] leading-[20px] whitespace-pre-wrap font-[family-name:var(--font-mono)]" style={{ background: "var(--code-bg)", borderColor: "var(--accent)", color: "var(--accent)" }}>
+                <PanelLabel icon="translate">Translation ({targetLang.toUpperCase()})</PanelLabel>
+                <div className="whitespace-pre-wrap rounded-xl border border-line-strong bg-surface p-4 text-[14px] leading-relaxed text-fg">
                   {liveTranslation}
-                  {liveActive && <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse rounded-sm" style={{ background: "var(--accent)" }} />}
+                  {liveActive && <Caret />}
                 </div>
               </div>
             )}
             {liveTranscript && !liveActive && (
-              <div className="flex items-center gap-3">
-                <button onClick={() => navigator.clipboard.writeText(liveTranscript)} className="text-[12px] hover:opacity-80 transition flex items-center gap-1 font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>
-                  <span className="material-symbols-outlined text-[14px]">content_copy</span>
-                  Copy
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <CopyButton text={liveTranscript} label="Copy" className="border border-line" />
                 {translateEnabled && !translated && (
-                  <button
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon="translate"
                     onClick={() => doTranslate(liveTranscript)}
                     disabled={translating}
-                    className="text-[12px] hover:opacity-80 transition flex items-center gap-1 font-[family-name:var(--font-mono)]"
-                    style={{ color: "var(--accent)" }}
+                    loading={translating}
                   >
-                    <span className="material-symbols-outlined text-[14px]">translate</span>
                     {translating ? "Translating..." : `Translate to ${targetLang.toUpperCase()}`}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
             {translated && !liveActive && (
               <div className="animate-fade-in">
-                <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase mb-2 flex items-center gap-1.5" style={{ color: "var(--accent)" }}>
-                  <span className="material-symbols-outlined text-[12px]">translate</span>
-                  Translation ({targetLang.toUpperCase()})
-                </div>
-                <div className="border rounded p-4 text-[13px] leading-[20px] whitespace-pre-wrap font-[family-name:var(--font-mono)]" style={{ background: "var(--code-bg)", borderColor: "var(--accent)", color: "var(--accent)" }}>{translated}</div>
+                <PanelLabel icon="translate">Translation ({targetLang.toUpperCase()})</PanelLabel>
+                <div className="whitespace-pre-wrap rounded-xl border border-line-strong bg-surface p-4 text-[14px] leading-relaxed text-fg">{translated}</div>
               </div>
             )}
-          </div>
+          </Card>
         )}
 
         {mode === "record" && (
-          <div className="t-card rounded-lg p-6 space-y-5">
-            <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Record then transcribe</div>
+          <Card className="flex flex-col gap-5">
+            <CardHeader title="Record then transcribe" description="Record a clip, then send it to Whisper in one request." />
             <div className="flex items-center gap-4">
-              <button onClick={recording ? stopRecording : startRecording} className={`w-16 h-16 rounded-full flex items-center justify-center transition-all shrink-0 ${recording ? "bg-[#ff4444] hover:bg-[#cc3333] animate-pulse shadow-[0_0_20px_rgba(255,68,68,0.3)]" : "hover:opacity-90 shadow-[0_0_20px_rgba(99,102,241,0.2)]"}`} style={!recording ? { background: "var(--accent)" } : undefined}>
-                <span className="material-symbols-outlined text-white text-[28px]">{recording ? "stop" : "mic"}</span>
+              <button
+                type="button"
+                onClick={recording ? stopRecording : startRecording}
+                aria-label={recording ? "Stop recording" : "Start recording"}
+                className={cx(
+                  "relative grid h-16 w-16 shrink-0 place-items-center rounded-full shadow-md transition-[transform,background-color] duration-150 hover:scale-[1.03] active:scale-95",
+                  recording ? "bg-error text-on-error" : "bg-primary text-on-primary",
+                )}
+              >
+                {recording && <span className="absolute inset-0 animate-ping rounded-full bg-error opacity-25" aria-hidden />}
+                <Icon name={recording ? "stop" : "mic"} size={26} className="relative" />
               </button>
-              <div>
-                <div className="text-[14px]">
-                  {recording ? <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-[#ff4444] animate-pulse" />Recording... {formatTime(recordingTime)}</span> : file ? file.name : "Click to record"}
+              <div className="min-w-0">
+                <div className="truncate text-[15px] font-medium text-fg">
+                  {recording ? (
+                    <span className="flex items-center gap-2"><StatusDot tone="error" pulse />Recording... <span className="tabular">{formatTime(recordingTime)}</span></span>
+                  ) : file ? file.name : "Click to record"}
                 </div>
-                <div className="text-[12px] mt-0.5" style={{ color: "var(--fg-muted)" }}>{recording ? "Click stop, then transcribe" : "Record audio, then send to Whisper"}</div>
+                <div className="mt-0.5 text-[13px] text-fg-3">{recording ? "Click stop, then transcribe" : "Record audio, then send to Whisper"}</div>
               </div>
             </div>
-            <button onClick={transcribe} disabled={!file || loading || recording} className="t-btn text-[14px] font-medium px-4 py-2.5 rounded flex items-center gap-2 transition-colors disabled:opacity-40 w-full justify-center">
-              {loading && <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>}
+            <Button variant="primary" block onClick={transcribe} disabled={!file || loading || recording} loading={loading}>
               {loading ? "Transcribing..." : "Transcribe"}
-            </button>
-          </div>
+            </Button>
+          </Card>
         )}
 
         {mode === "upload" && (
-          <div className="t-card rounded-lg p-6 space-y-5">
-            <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Upload audio file</div>
-            <label className="flex items-center justify-center gap-2 w-full border-2 border-dashed rounded-lg py-8 cursor-pointer hover:opacity-80 transition" style={{ borderColor: "var(--border)", background: "var(--code-bg)" }}>
-              <input type="file" accept="audio/*" onChange={(e) => setFile(e.target.files?.[0] || null)} className="hidden" />
-              <span className="material-symbols-outlined text-[24px]" style={{ color: "var(--fg-muted)" }}>upload_file</span>
-              <span className="text-[14px]" style={{ color: "var(--fg-secondary)" }}>{file ? file.name : "Click to select an audio file"}</span>
+          <Card className="flex flex-col gap-5">
+            <CardHeader title="Upload audio file" description="Pick a recording from your device to transcribe." />
+            <label className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line-strong bg-surface-2 px-4 py-10 text-center transition-colors hover:bg-surface-3 focus-within:border-fg">
+              <input type="file" accept="audio/*" onChange={(e) => setFile(e.target.files?.[0] || null)} className="sr-only" />
+              <span className="grid h-11 w-11 place-items-center rounded-full border border-line bg-surface text-fg-2">
+                <Icon name="upload_file" size={20} />
+              </span>
+              <span className="max-w-full truncate text-[14px] font-medium text-fg">{file ? file.name : "Click to select an audio file"}</span>
+              <span className="text-[12.5px] text-fg-3">{file ? "Click to choose a different file" : "Audio files only"}</span>
             </label>
-            <button onClick={transcribe} disabled={!file || loading} className="t-btn text-[14px] font-medium px-4 py-2.5 rounded flex items-center gap-2 transition-colors disabled:opacity-40 w-full justify-center">
-              {loading && <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>}
+            <Button variant="primary" block onClick={transcribe} disabled={!file || loading} loading={loading}>
               {loading ? "Transcribing..." : "Transcribe"}
-            </button>
-          </div>
+            </Button>
+          </Card>
         )}
 
         {/* Transcript + Translation (record/upload) */}
         {transcript && mode !== "live" && (
-          <div className="t-card rounded-lg p-6 animate-fade-in space-y-4">
+          <Card className="flex animate-fade-in flex-col gap-4">
             <div>
-              <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase mb-2" style={{ color: "var(--fg-secondary)" }}>Transcript</div>
-              <div className="border rounded p-4 text-[13px] leading-[20px] whitespace-pre-wrap font-[family-name:var(--font-mono)]" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>{transcript}</div>
+              <PanelLabel icon="description">Transcript</PanelLabel>
+              <div className="whitespace-pre-wrap rounded-xl border border-line bg-surface-2 p-4 text-[14px] leading-relaxed text-fg">{transcript}</div>
             </div>
             {translated && (
               <div>
-                <div className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase mb-2 flex items-center gap-1.5" style={{ color: "var(--accent)" }}>
-                  <span className="material-symbols-outlined text-[12px]">translate</span>
-                  Translation ({targetLang.toUpperCase()})
-                </div>
-                <div className="border rounded p-4 text-[13px] leading-[20px] whitespace-pre-wrap font-[family-name:var(--font-mono)]" style={{ background: "var(--code-bg)", borderColor: "var(--accent)", color: "var(--accent)" }}>{translated}</div>
+                <PanelLabel icon="translate">Translation ({targetLang.toUpperCase()})</PanelLabel>
+                <div className="whitespace-pre-wrap rounded-xl border border-line-strong bg-surface p-4 text-[14px] leading-relaxed text-fg">{translated}</div>
               </div>
             )}
             {translating && (
-              <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--fg-muted)" }}>
-                <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+              <div className="flex items-center gap-2 text-[13px] text-fg-3">
+                <Spinner size={14} />
                 Translating...
               </div>
             )}
-          </div>
+          </Card>
         )}
       </div>
     </div>

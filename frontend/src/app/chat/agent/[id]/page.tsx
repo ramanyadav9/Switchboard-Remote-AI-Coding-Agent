@@ -1,14 +1,26 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { conversations, chatStream, skills as skillsApi, research as researchApi, search as searchApi, agents as agentsApi, usage as usageApi, providers as providersApi, permissions as permissionsApi } from "@/lib/api";
-import { copyToClipboard } from "@/lib/clipboard";
+import { conversations, chatStream, skills as skillsApi, research as researchApi, search as searchApi, agents as agentsApi, usage as usageApi, permissions as permissionsApi } from "@/lib/api";
+import { cx } from "@/lib/cx";
+import { useToast } from "@/components/toast";
+import { Icon, type IconName, osIcon } from "@/components/icon";
+import { Markdown } from "@/components/markdown";
+import { CodeBlock } from "@/components/code-block";
+import { Button, ButtonLink, IconButton } from "@/components/ui/button";
+import { Input } from "@/components/ui/field";
+import { Badge, Kbd, StatusDot } from "@/components/ui/surface";
+import { EmptyState, LoadingState, Notice, Spinner } from "@/components/ui/feedback";
+import { MenuItem, MenuLabel, MenuSeparator, Popover, Segmented } from "@/components/ui/overlay";
+import {
+  AssistantHeader, Caret, ComposerChip, ComposerShell, CopyMessage, JumpToLatest, ModelSelector,
+  SearchIndicator, SendButton, ThinkingBlock, TypingIndicator, UserBubble, useAutoGrow, useNearBottom, extractSources, isErrorText, COMPOSER_CHIP, COMPOSER_CHIP_IDLE,
+} from "@/components/chat/parts";
 
 // Daily request budget — kept in sync with the sidebar usage ring (layout.tsx).
 const RPM_LIMIT = 50;
-import { useToast } from "@/components/toast";
 
 type ToolCall = { id?: string; name: string; arguments?: string; tool?: string; params?: Record<string, string>; result?: unknown; error?: string; success?: boolean; duration?: number };
 type Message = { id?: string; role: string; content: string; thinking?: string; message_type?: string; tool_calls_json?: ToolCall[]; tool_call_id?: string; interrupted?: boolean };
@@ -26,11 +38,18 @@ function agentRelTime(iso?: string): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-function agentOsIcon(os?: string): string {
+/** Friendly OS name for an agent card ("darwin" reads as macOS). */
+function osLabel(os?: string): string {
   const l = (os || "").toLowerCase();
-  if (l.includes("darwin") || l.includes("mac")) return "laptop_mac";
-  if (l.includes("win")) return "desktop_windows";
-  return "computer";
+  if (!l) return "Unknown OS";
+  if (l.includes("darwin") || l.includes("mac")) return "macOS";
+  if (l.includes("win")) return "Windows";
+  if (l.includes("linux")) return "Linux";
+  return os as string;
+}
+
+function fmtSize(size: number): string {
+  return size > 1024 ? `${(size / 1024).toFixed(1)}K` : `${size}B`;
 }
 
 function parseThinkTags(text: string) {
@@ -43,288 +62,22 @@ function parseThinkTags(text: string) {
   return { thinking: "", content: text };
 }
 
-function ThinkingBlock({
-  content,
-  isStreaming,
-}: {
-  content: string;
-  isStreaming?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mb-2">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 text-[11px] font-[family-name:var(--font-mono)] text-[#a855f7] hover:text-[#c084fc] transition"
-      >
-        {isStreaming ? (
-          <div className="w-3 h-3 rounded-full border-2 border-[#a855f7] border-t-transparent animate-spin shrink-0" />
-        ) : (
-          <span
-            className={`material-symbols-outlined text-[12px] transition-transform ${open ? "rotate-90" : ""}`}
-          >
-            chevron_right
-          </span>
-        )}
-        {isStreaming
-          ? "Thinking..."
-          : open
-          ? "Hide thinking"
-          : "Thought for a moment"}
-        {!isStreaming && (
-          <span style={{ color: "var(--fg-muted)" }}>({content.length} chars)</span>
-        )}
-      </button>
-      {(open || isStreaming) && (
-        <div className="mt-2 px-3 py-2 bg-[#a855f7]/5 border border-[#a855f7]/10 rounded text-[11px] font-[family-name:var(--font-mono)] leading-relaxed whitespace-pre-wrap max-h-48 overflow-auto" style={{ color: "var(--fg-muted)" }}>
-          {content}
-          {isStreaming && (
-            <span className="inline-block w-1 h-3 bg-[#a855f7] ml-0.5 animate-pulse rounded-sm" />
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={() => {
-        copyToClipboard(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }}
-      className="absolute top-2 right-2 text-[10px] font-[family-name:var(--font-mono)] rounded px-1.5 py-0.5 transition opacity-0 group-hover:opacity-100"
-      style={{
-        color: "var(--fg-muted)",
-        background: "var(--surface)",
-        border: "1px solid var(--border)",
-      }}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
-}
+// File extension → highlighter language, so files the agent reads keep their colours.
+const EXT_LANG: Record<string, string> = {
+  ts: "ts", tsx: "tsx", js: "js", jsx: "jsx", mjs: "js", cjs: "js", json: "json", py: "python",
+  sh: "sh", bash: "bash", zsh: "zsh", go: "go", rs: "rust", java: "java", c: "c", h: "c", cpp: "cpp",
+  cc: "cpp", hpp: "cpp", cs: "cs", kt: "kotlin", swift: "swift", php: "php", sql: "sql", yml: "yaml",
+  yaml: "yaml", css: "css", scss: "scss", md: "md", toml: "toml", ini: "ini", env: "env",
+};
 
-/* ---- Markdown rendering ---- */
-
-function renderInline(text: string): React.ReactNode[] {
-  const parts: React.ReactNode[] = [];
-  const regex = /(\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\))/g;
-  let lastIndex = 0;
-  let match;
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
-    }
-
-    if (match[2]) {
-      parts.push(<strong key={match.index}>{match[2]}</strong>);
-    } else if (match[3]) {
-      parts.push(<em key={match.index}>{match[3]}</em>);
-    } else if (match[4]) {
-      parts.push(
-        <code
-          key={match.index}
-          className="px-1.5 py-0.5 rounded text-[13px] font-[family-name:var(--font-mono)]"
-          style={{ background: "var(--code-bg)", color: "var(--accent)" }}
-        >
-          {match[4]}
-        </code>
-      );
-    } else if (match[5] && match[6]) {
-      parts.push(
-        <a
-          key={match.index}
-          href={match[6]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline"
-          style={{ color: "var(--accent)" }}
-        >
-          {match[5]}
-        </a>
-      );
-    }
-
-    lastIndex = match.index + match[0].length;
-  }
-
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
-  }
-
-  return parts.length > 0 ? parts : [text];
-}
-
-function InlineMarkdown({ text }: { text: string }) {
-  const lines = text.split("\n");
-  const elements: React.ReactNode[] = [];
-  let listItems: string[] = [];
-  let listType: "ul" | "ol" | null = null;
-
-  function flushList() {
-    if (listItems.length === 0) return;
-    const Tag = listType === "ol" ? "ol" : "ul";
-    elements.push(
-      <Tag
-        key={elements.length}
-        className={`my-2 pl-6 ${listType === "ol" ? "list-decimal" : "list-disc"}`}
-        style={{ color: "var(--fg-secondary)" }}
-      >
-        {listItems.map((item, j) => (
-          <li key={j} className="my-0.5">
-            {renderInline(item)}
-          </li>
-        ))}
-      </Tag>
-    );
-    listItems = [];
-    listType = null;
-  }
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
-    if (headingMatch) {
-      flushList();
-      const level = headingMatch[1].length;
-      const sizes = [
-        "text-xl font-bold",
-        "text-lg font-bold",
-        "text-base font-semibold",
-        "text-sm font-semibold",
-      ];
-      elements.push(
-        <div key={elements.length} className={`${sizes[level - 1]} mt-3 mb-1`}>
-          {renderInline(headingMatch[2])}
-        </div>
-      );
-      continue;
-    }
-
-    if (/^[-*]\s+/.test(trimmed)) {
-      if (listType !== "ul") {
-        flushList();
-        listType = "ul";
-      }
-      listItems.push(trimmed.replace(/^[-*]\s+/, ""));
-      continue;
-    }
-
-    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
-    if (olMatch) {
-      if (listType !== "ol") {
-        flushList();
-        listType = "ol";
-      }
-      listItems.push(olMatch[1]);
-      continue;
-    }
-
-    flushList();
-
-    if (trimmed === "") {
-      elements.push(<div key={elements.length} className="h-2" />);
-    } else {
-      elements.push(
-        <span key={elements.length} className="block">
-          {renderInline(line)}
-        </span>
-      );
-    }
-  }
-  flushList();
-
-  return <>{elements}</>;
-}
-
-function SearchIndicator({ phase, results }: { phase: string; results: { title: string; url: string }[] }) {
-  const steps = [
-    { key: "searching", icon: "search", label: "Searching the web" },
-    { key: "reading", icon: "auto_stories", label: "Reading sources" },
-    { key: "answering", icon: "edit_note", label: "Writing answer" },
-  ];
-  const activeIdx = steps.findIndex((s) => s.key === phase);
-
-  return (
-    <div className="flex justify-start animate-fade-in">
-      <div className="max-w-[85%]">
-        <div className="flex items-center gap-2 mb-2">
-          <div className="w-5 h-5 rounded flex items-center justify-center" style={{ background: "var(--accent-subtle)" }}>
-            <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--accent)" }}>travel_explore</span>
-          </div>
-          <span className="text-[12px]" style={{ color: "var(--fg-muted)" }}>Web Search</span>
-        </div>
-        <div className="rounded-xl px-4 py-3" style={{ background: "var(--bg-muted)", border: "1px solid var(--border)" }}>
-          <div className="flex items-center gap-6 mb-3">
-            {steps.map((step, i) => (
-              <div key={step.key} className="flex items-center gap-1.5">
-                <div
-                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${i <= activeIdx ? "" : "opacity-30"}`}
-                  style={i === activeIdx
-                    ? { background: "var(--accent)", color: "#fff" }
-                    : i < activeIdx
-                    ? { background: "var(--success)", color: "#fff" }
-                    : { background: "var(--bg-emphasis)" }
-                  }
-                >
-                  {i < activeIdx ? (
-                    <span className="material-symbols-outlined text-[12px]">check</span>
-                  ) : i === activeIdx ? (
-                    <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                  ) : (
-                    <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--fg-muted)" }}>{step.icon}</span>
-                  )}
-                </div>
-                <span className={`text-[11px] ${i === activeIdx ? "font-medium" : ""}`} style={{ color: i <= activeIdx ? "var(--fg-secondary)" : "var(--fg-muted)" }}>
-                  {step.label}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="relative w-4 h-4">
-              <div className="absolute inset-0 rounded-full animate-ping opacity-20" style={{ background: "var(--accent)" }} />
-              <div className="relative w-4 h-4 rounded-full flex items-center justify-center" style={{ background: "var(--accent)" }}>
-                <span className="material-symbols-outlined text-[10px] text-white">{steps[activeIdx]?.icon || "search"}</span>
-              </div>
-            </div>
-            <span className="text-[12px] font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-secondary)" }}>
-              {phase === "searching" && "Querying search engines"}
-              {phase === "reading" && `Found ${results.length} sources`}
-              {phase === "answering" && "Generating response with citations"}
-              <span className="inline-flex ml-1">
-                <span className="animate-bounce" style={{ animationDelay: "0ms" }}>.</span>
-                <span className="animate-bounce" style={{ animationDelay: "150ms" }}>.</span>
-                <span className="animate-bounce" style={{ animationDelay: "300ms" }}>.</span>
-              </span>
-            </span>
-          </div>
-
-          {results.length > 0 && (
-            <div className="mt-3 flex flex-col gap-1">
-              {results.map((r, i) => (
-                <div
-                  key={i}
-                  className="flex items-center gap-2 px-2 py-1 rounded text-[11px] animate-fade-in"
-                  style={{ background: "var(--bg)", border: "1px solid var(--border)" }}
-                >
-                  <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--success)" }}>check_circle</span>
-                  <span className="truncate" style={{ color: "var(--fg-secondary)" }}>{r.title}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+function langFromPath(path?: string): string {
+  if (!path) return "text";
+  const base = (path.split(/[\\/]/).pop() || "").toLowerCase();
+  if (base === "dockerfile") return "dockerfile";
+  if (base === "makefile") return "makefile";
+  const ext = base.includes(".") ? base.split(".").pop() || "" : "";
+  return EXT_LANG[ext] ?? "text";
 }
 
 type DiffLine = { type: "add" | "del" | "ctx"; text: string };
@@ -371,24 +124,36 @@ function parseUnifiedDiff(text: string): DiffLine[] {
 
 const DIFF_MAX_LINES = 200;
 
-function DiffView({ diff }: { diff: DiffLine[] }) {
+/** Line diff on the code surface: added lines tinted, removed lines tinted, long diffs capped. */
+function DiffView({ diff, className }: { diff: DiffLine[]; className?: string }) {
   const shown = diff.slice(0, DIFF_MAX_LINES);
   const hidden = diff.length - shown.length;
   return (
-    <div className="rounded overflow-hidden" style={{ border: "1px solid var(--border)" }}>
-      {shown.map((d, i) => {
-        const bg = d.type === "add" ? "rgba(34,197,94,0.12)" : d.type === "del" ? "rgba(239,68,68,0.12)" : "transparent";
-        const fg = d.type === "add" ? "var(--success)" : d.type === "del" ? "var(--error)" : "var(--fg-muted)";
-        const sign = d.type === "add" ? "+" : d.type === "del" ? "-" : " ";
-        return (
-          <div key={i} className="flex" style={{ background: bg }}>
-            <span className="select-none px-2 shrink-0" style={{ color: fg, opacity: 0.7 }}>{sign}</span>
-            <span className="whitespace-pre-wrap break-all pr-2" style={{ color: d.type === "ctx" ? "var(--code-fg)" : fg }}>{d.text || " "}</span>
-          </div>
-        );
-      })}
+    <div className={cx("code-surface overflow-hidden rounded-xl", className)}>
+      <pre className="py-2 text-[12.5px] leading-[1.65]">
+        {shown.map((d, i) => {
+          const fg = d.type === "add" ? "var(--code-add-fg)" : d.type === "del" ? "var(--code-del-fg)" : undefined;
+          const hunk = d.type === "ctx" && d.text.startsWith("@@");
+          return (
+            <div
+              key={i}
+              className={cx("flex pr-3", d.type === "add" && "bg-[var(--code-add-bg)]", d.type === "del" && "bg-[var(--code-del-bg)]")}
+            >
+              <span className="w-7 shrink-0 select-none text-center" style={{ color: fg ?? "var(--code-ln)" }}>
+                {d.type === "add" ? "+" : d.type === "del" ? "-" : " "}
+              </span>
+              <span
+                className="min-w-0 flex-1 whitespace-pre-wrap break-all"
+                style={{ color: fg ?? (hunk ? "var(--code-ln)" : "var(--code-fg)") }}
+              >
+                {d.text || " "}
+              </span>
+            </div>
+          );
+        })}
+      </pre>
       {hidden > 0 && (
-        <div className="px-2 py-1 text-[11px]" style={{ color: "var(--fg-muted)", background: "var(--bg-muted)" }}>
+        <div className="border-t border-[var(--code-border)] bg-[var(--code-head)] px-3 py-1.5 text-[12px] text-fg-3">
           … {hidden} more line{hidden > 1 ? "s" : ""}
         </div>
       )}
@@ -421,11 +186,12 @@ function PermissionPrompt({ req, onReply }: {
 }) {
   const [message, setMessage] = useState("");
   const [showMessage, setShowMessage] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sentKind, setSentKind] = useState<"once" | "always" | "reject" | null>(null);
+  const sent = sentKind !== null;
 
   function reply(kind: "once" | "always" | "reject") {
     if (sent) return;
-    setSent(true);
+    setSentKind(kind);
     onReply(kind, kind === "reject" ? message.trim() || undefined : undefined);
   }
 
@@ -447,86 +213,94 @@ function PermissionPrompt({ req, onReply }: {
       : `Reads a file that may contain credentials`;
 
   return (
-    <div className="my-1.5 rounded-lg overflow-hidden animate-fade-in"
-      style={{ border: "1px solid var(--accent)", background: "var(--bg-muted)" }}>
-      <div className="flex items-center gap-2 px-3 py-2 text-[12px]">
-        <span className="material-symbols-outlined text-[15px]" style={{ color: "var(--accent)" }}>
-          shield_question
+    <div role="group" aria-label="Permission needed" className="animate-fade-in overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-sm">
+      <div className="flex items-start gap-3 px-4 pt-4">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-warning-bg text-warning">
+          <Icon name="shield_question" size={17} />
         </span>
-        <span className="font-semibold" style={{ color: "var(--fg)" }}>Permission needed</span>
-        <span className="font-[family-name:var(--font-mono)] text-[11px] px-1.5 py-0.5 rounded"
-          style={{ color: "var(--fg-muted)", background: "var(--bg)" }}>{req.tool}</span>
-        <span className="ml-auto text-[11px]" style={{ color: "var(--fg-muted)" }}>{reason}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[14.5px] font-semibold text-fg">Permission needed</span>
+            <Badge>{req.tool}</Badge>
+          </div>
+          <p className="mt-0.5 text-[13px] text-fg-3">{reason}</p>
+        </div>
       </div>
 
-      {target && (
-        <div className="px-3 pb-2 font-[family-name:var(--font-mono)] text-[12px] break-all"
-          style={{ color: "var(--code-fg)" }}>
-          {req.tool === "bash" ? `$ ${target}` : target}
-        </div>
-      )}
+      <div className="flex flex-col gap-2.5 px-4 pt-3">
+        {target && (
+          <div className="code-surface break-all rounded-xl px-3 py-2 text-[13px] leading-relaxed">
+            {req.tool === "bash" && <span className="select-none text-[var(--code-ln)]">$ </span>}
+            {target}
+          </div>
+        )}
 
-      {diff.length > 0 && (
-        <div className="px-3 pb-2 font-[family-name:var(--font-mono)] text-[11px] leading-[17px]">
-          <DiffView diff={diff} />
-        </div>
-      )}
+        {diff.length > 0 && <DiffView diff={diff} />}
 
-      {showMessage && (
-        <div className="px-3 pb-2">
-          <input
+        {showMessage && (
+          <Input
             autoFocus
+            inputSize="sm"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") reply("reject"); }}
             placeholder="Tell it what to do instead (optional)"
-            className="w-full px-2 py-1.5 rounded text-[12px] outline-none"
-            style={{ background: "var(--bg)", border: "1px solid var(--border)", color: "var(--fg)" }}
+            aria-label="Message for the agent"
           />
-        </div>
-      )}
-
-      <div className="flex items-center gap-2 px-3 py-2" style={{ borderTop: "1px solid var(--border)" }}>
-        <button onClick={() => reply("once")} disabled={sent}
-          className="px-3 py-1.5 rounded text-[12px] font-medium transition-opacity disabled:opacity-50"
-          style={{ background: "var(--accent)", color: "var(--accent-fg, #fff)" }}>
-          Allow once
-        </button>
-        <button onClick={() => reply("always")} disabled={sent}
-          className="px-3 py-1.5 rounded text-[12px] transition-opacity disabled:opacity-50"
-          style={{ background: "var(--bg)", border: "1px solid var(--border)", color: "var(--fg)" }}
-          title={req.tool === "bash"
-            ? `Stops asking for similar commands in this chat`
-            : `Stops asking for this file in this chat`}>
-          Always
-        </button>
-        <button
-          onClick={() => (showMessage ? reply("reject") : setShowMessage(true))}
-          disabled={sent}
-          className="px-3 py-1.5 rounded text-[12px] transition-opacity disabled:opacity-50 ml-auto"
-          style={{ background: "var(--bg)", border: "1px solid var(--error)", color: "var(--error)" }}>
-          {showMessage ? "Send rejection" : "Reject"}
-        </button>
+        )}
       </div>
 
-      {sent && (
-        <div className="px-3 pb-2 text-[11px]" style={{ color: "var(--fg-muted)" }}>Sending…</div>
-      )}
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line bg-surface-2/60 px-4 py-3">
+        <Button size="sm" variant="primary" onClick={() => reply("once")} disabled={sent} loading={sentKind === "once"}>
+          Allow once
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => reply("always")}
+          disabled={sent}
+          loading={sentKind === "always"}
+          title={req.tool === "bash"
+            ? `Stops asking for similar commands in this chat`
+            : `Stops asking for this file in this chat`}
+        >
+          Always allow
+        </Button>
+        <Button
+          size="sm"
+          variant="danger-ghost"
+          className="ml-auto"
+          onClick={() => (showMessage ? reply("reject") : setShowMessage(true))}
+          disabled={sent}
+          loading={sentKind === "reject"}
+        >
+          {showMessage ? "Send rejection" : "Reject"}
+        </Button>
+      </div>
+      <p className="sr-only" aria-live="polite">{sent ? "Sending your decision…" : ""}</p>
     </div>
   );
 }
+
+// Friendly verb per tool; the raw tool name stays in the tooltip.
+const TOOL_META: Record<string, { icon: IconName; label: string }> = {
+  read_file: { icon: "description", label: "Read" },
+  write_file: { icon: "edit_document", label: "Write" },
+  edit_file: { icon: "find_replace", label: "Edit" },
+  bash: { icon: "terminal", label: "Run" },
+  grep: { icon: "search", label: "Search" },
+  glob: { icon: "folder_open", label: "Find files" },
+  ls: { icon: "folder", label: "List" },
+};
 
 function ToolCallBlock({ tool, params, result, error, success, duration, isLive }: {
   tool: string; params: Record<string, string>;
   result?: unknown; error?: string; success?: boolean; duration?: number; isLive?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const icons: Record<string, string> = {
-    read_file: "description", write_file: "edit_document", edit_file: "find_replace",
-    bash: "terminal", grep: "search", glob: "folder_open", ls: "folder",
-  };
+  const meta = TOOL_META[tool];
   const isPending = success === undefined && !error;
-  const statusColor = isPending ? "var(--fg-muted)" : success === false ? "var(--error)" : "var(--success)";
+  const running = isPending && isLive;
 
   function formatResult(r: unknown): string {
     if (typeof r === "string") return r;
@@ -536,7 +310,7 @@ function ToolCallBlock({ tool, params, result, error, success, duration, isLive 
     if (obj.output && typeof obj.output === "string") return obj.output;
     if (obj.entries && Array.isArray(obj.entries)) {
       return (obj.entries as {name: string; type: string; size?: number}[])
-        .map(e => `${e.type === "dir" ? "📁" : "📄"} ${e.name}${e.size ? `  (${e.size > 1024 ? (e.size/1024).toFixed(1)+"K" : e.size+"B"})` : ""}`)
+        .map(e => `${e.name}${e.type === "dir" ? "/" : ""}${e.size ? `  (${fmtSize(e.size)})` : ""}`)
         .join("\n");
     }
     if (obj.results && Array.isArray(obj.results)) {
@@ -546,11 +320,11 @@ function ToolCallBlock({ tool, params, result, error, success, duration, isLive 
     }
     if (obj.files && Array.isArray(obj.files)) {
       return (obj.files as {path: string; size?: number; is_dir?: boolean}[])
-        .map(f => `${f.is_dir ? "📁" : "📄"} ${f.path}`)
+        .map(f => `${f.path}${f.is_dir ? "/" : ""}`)
         .join("\n");
     }
-    if (obj.edited) return `✓ Edited ${obj.edited}`;
-    if (obj.written) return `✓ Written ${obj.written} bytes to ${obj.path || "file"}`;
+    if (obj.edited) return `Edited ${obj.edited}`;
+    if (obj.written) return `Wrote ${obj.written} bytes to ${obj.path || "file"}`;
     return JSON.stringify(r, null, 2);
   }
 
@@ -569,54 +343,70 @@ function ToolCallBlock({ tool, params, result, error, success, duration, isLive 
   const removed = diff.reduce((n, d) => n + (d.type === "del" ? 1 : 0), 0);
 
   return (
-    <div className="my-1.5 rounded-lg overflow-hidden" style={{ border: `1px solid ${isPending ? "var(--accent)" : "var(--border)"}` }}>
-      <button onClick={() => setOpen(!open)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-[12px] transition-colors hover:brightness-110"
-        style={{ background: "var(--bg-muted)" }}>
-        {isPending && isLive ? (
-          <div className="w-3.5 h-3.5 rounded-full border-2 border-t-transparent animate-spin shrink-0" style={{ borderColor: "var(--accent)", borderTopColor: "transparent" }} />
-        ) : (
-          <span className="material-symbols-outlined text-[14px]" style={{ color: statusColor }}>
-            {icons[tool] || "build"}
-          </span>
-        )}
-        <span className="font-[family-name:var(--font-mono)] font-semibold" style={{ color: statusColor }}>{tool}</span>
-        {summary && (
-          <span className="font-[family-name:var(--font-mono)] truncate flex-1 text-left" style={{ color: "var(--fg-muted)" }}>{summary}</span>
-        )}
-        <span className="ml-auto flex items-center gap-2 shrink-0">
+    <div className={cx("overflow-hidden rounded-xl border bg-surface transition-colors", running ? "border-line-strong shadow-xs" : "border-line")}>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] transition-colors hover:bg-surface-2"
+      >
+        <span
+          className={cx(
+            "grid h-6 w-6 shrink-0 place-items-center rounded-md",
+            success === false ? "bg-error-bg text-error" : "bg-surface-2 text-fg-2",
+          )}
+        >
+          {running ? <Spinner size={13} /> : <Icon name={meta?.icon ?? "build"} size={14} />}
+        </span>
+        <span className="shrink-0 font-medium text-fg" title={tool}>{meta?.label ?? tool}</span>
+        <span className="min-w-0 flex-1 truncate text-fg-3">{summary}</span>
+        <span className="flex shrink-0 items-center gap-2">
           {showDiff && (added > 0 || removed > 0) && (
-            <span className="font-[family-name:var(--font-mono)] text-[10px] flex items-center gap-1">
-              {added > 0 && <span style={{ color: "var(--success)" }}>+{added}</span>}
-              {removed > 0 && <span style={{ color: "var(--error)" }}>-{removed}</span>}
+            <span className="flex items-center gap-1 text-[12px] font-medium tabular">
+              {added > 0 && <span className="text-success">+{added}</span>}
+              {removed > 0 && <span className="text-error">-{removed}</span>}
             </span>
           )}
           {duration != null && duration > 0 && (
-            <span className="font-[family-name:var(--font-mono)] text-[10px] px-1.5 py-0.5 rounded" style={{ color: "var(--fg-muted)", background: "var(--bg)" }}>
+            <span className="hidden text-[12px] text-fg-4 tabular sm:inline">
               {duration > 1000 ? `${(duration/1000).toFixed(1)}s` : `${duration}ms`}
             </span>
           )}
-          {success === true && <span className="material-symbols-outlined text-[13px]" style={{ color: "var(--success)" }}>check_circle</span>}
-          {success === false && <span className="material-symbols-outlined text-[13px]" style={{ color: "var(--error)" }}>cancel</span>}
-          <span className={`material-symbols-outlined text-[12px] transition-transform ${open ? "rotate-180" : ""}`} style={{ color: "var(--fg-muted)" }}>expand_more</span>
+          {success === true && <Icon name="check_circle" size={15} className="text-success" title="Succeeded" />}
+          {success === false && <Icon name="cancel" size={15} className="text-error" title="Failed" />}
+          <Icon name="expand_more" size={15} className={cx("text-fg-3 transition-transform", open && "rotate-180")} />
         </span>
       </button>
       {open && (
-        <div className="px-3 py-2 font-[family-name:var(--font-mono)] text-[12px] leading-[18px] max-h-[400px] overflow-auto" style={{ background: "var(--code-bg)", color: "var(--code-fg)" }}>
+        <div className="border-t border-line p-2.5">
           {error ? (
-            <div className="flex items-start gap-2">
-              <span className="material-symbols-outlined text-[13px] mt-0.5 shrink-0" style={{ color: "var(--error)" }}>error</span>
-              <pre className="whitespace-pre-wrap" style={{ color: "var(--error)" }}>{error}</pre>
+            <div className="flex items-start gap-2 rounded-lg bg-error-bg px-3 py-2 text-[13px] text-error">
+              <Icon name="error" size={15} className="mt-0.5" />
+              <pre className="min-w-0 flex-1 whitespace-pre-wrap break-words font-[inherit]">{error}</pre>
             </div>
           ) : showDiff ? (
             <DiffView diff={diff} />
           ) : result ? (
-            <pre className="whitespace-pre-wrap">{formatResult(result)}</pre>
-          ) : (
-            <div className="flex items-center gap-2" style={{ color: "var(--fg-muted)" }}>
-              <div className="w-3 h-3 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: "var(--accent)", borderTopColor: "transparent" }} />
-              Running...
+            tool === "read_file" ? (
+              <CodeBlock code={formatResult(result)} lang={langFromPath(params.path)} maxHeight={380} className="!my-0" />
+            ) : (
+              <CodeBlock
+                code={formatResult(result)}
+                lang="text"
+                title={tool === "bash" ? "Output" : "Result"}
+                lineNumbers={false}
+                wrap
+                maxHeight={380}
+                className="!my-0"
+              />
+            )
+          ) : isLive ? (
+            <div className="flex items-center gap-2 px-1 py-1 text-[13px] text-fg-3">
+              <Spinner size={13} />
+              Running…
             </div>
+          ) : (
+            <div className="px-1 py-1 text-[13px] text-fg-3">No result was recorded for this step.</div>
           )}
         </div>
       )}
@@ -624,139 +414,81 @@ function ToolCallBlock({ tool, params, result, error, success, duration, isLive 
   );
 }
 
-function MessageContent({ text }: { text: string }) {
-  const parts = text.split(/(```[\s\S]*?```)/g);
+/** Back bar used by the file viewer and the diff viewer in the side panel. */
+function PanelBack({ label, onBack }: { label: string; onBack: () => void }) {
   return (
-    <div className="prose-sm">
-      {parts.map((part, i) => {
-        if (part.startsWith("```")) {
-          const lines = part.slice(3, -3).split("\n");
-          const lang = lines[0]?.trim() || "";
-          const code = lang ? lines.slice(1).join("\n") : lines.join("\n");
-          return (
-            <div
-              key={i}
-              className="my-2 rounded overflow-hidden group relative"
-              style={{
-                background: "var(--code-bg)",
-                border: "1px solid var(--border)",
-              }}
-            >
-              {lang && (
-                <div
-                  className="px-3 py-1 text-[10px] font-[family-name:var(--font-mono)]"
-                  style={{
-                    borderBottom: "1px solid var(--border)",
-                    color: "var(--fg-muted)",
-                  }}
-                >
-                  {lang}
-                </div>
-              )}
-              <CopyButton text={code} />
-              <pre className="px-3 py-2 text-[13px] leading-[20px] overflow-x-auto font-[family-name:var(--font-mono)]">
-                <code>{code}</code>
-              </pre>
-            </div>
-          );
-        }
-        return <InlineMarkdown key={i} text={part} />;
-      })}
+    <div className="sticky top-0 z-[1] flex items-center gap-1.5 border-b border-line bg-panel px-2 py-1.5">
+      <IconButton icon="arrow_back" label="Back" size="sm" onClick={onBack} />
+      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg" title={label}>{label}</span>
     </div>
   );
 }
 
-/* ---- Model selector ---- */
-
-type ProviderModel = { id: string; provider: string; name: string };
-// Hide non-chat models (embeddings, OCR, moderation, TTS/transcribe, FIM) from the picker.
-const NON_CHAT_MODEL = /embed|moderation|ocr|-tts|transcribe|realtime|-fim/i;
-
-function useProviderModels() {
-  const [models, setModels] = useState<ProviderModel[]>([]);
-  useEffect(() => {
-    providersApi.allModels()
-      .then((list: ProviderModel[]) => setModels(Array.isArray(list) ? list : []))
-      .catch(() => {});
-  }, []);
-  return models;
+/** Chip-styled menu trigger for the composer toolbar (agent + permission mode). */
+function chipClass(on: boolean) {
+  return cx(COMPOSER_CHIP, "max-w-[200px]", on ? "border-line-strong bg-surface-2 text-fg" : COMPOSER_CHIP_IDLE);
 }
 
-// Group chat-capable models by provider (local first).
-function groupModels(models: ProviderModel[]) {
-  const chat = models.filter((m) => !NON_CHAT_MODEL.test(m.id));
-  const byProv = new Map<string, ProviderModel[]>();
-  for (const m of chat) {
-    if (!byProv.has(m.provider)) byProv.set(m.provider, []);
-    byProv.get(m.provider)!.push(m);
-  }
-  const order = ["local", ...[...byProv.keys()].filter((k) => k !== "local").sort()];
-  return order.filter((k) => byProv.has(k)).map((k) => ({
-    key: k,
-    label: k === "local" ? "Switchboard" : byProv.get(k)![0].name || k,
-    items: byProv.get(k)!,
-  }));
-}
+/* ---- Empty state ---- */
 
-function ModelSelector({
-  value,
-  onChange,
-  openSignal = 0,
+const AGENT_STARTERS: { icon: IconName; title: string; prompt: string }[] = [
+  { icon: "account_tree", title: "Map the codebase", prompt: "Give me a tour of this workspace: the main folders, what each part does, and where to start reading." },
+  { icon: "build", title: "Fix a failing test", prompt: "Run the test suite, find the first failing test, and fix the underlying bug." },
+  { icon: "find_replace", title: "Refactor a function", prompt: "Find the longest function in this project and refactor it into smaller, well-named pieces." },
+  { icon: "difference", title: "Review my changes", prompt: "Look at the uncommitted git changes and review them for bugs and missing edge cases." },
+];
+
+function AgentWelcome({
+  agent,
+  modeLabel,
+  onPick,
+  onChooseAgent,
 }: {
-  value: string;
-  onChange: (model: string) => void;
-  openSignal?: number;
+  agent: AgentInfo | null;
+  modeLabel: string;
+  onPick: (prompt: string) => void;
+  onChooseAgent: () => void;
 }) {
-  const models = useProviderModels();
-  const [open, setOpen] = useState(false);
-
-  // Allow the page (e.g. the /model slash command) to open this dropdown.
-  useEffect(() => {
-    if (openSignal > 0) setOpen(true);
-  }, [openSignal]);
-
-  const groups = groupModels(models);
-  if (groups.length === 0) return null;
-
   return (
-    <div className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-[family-name:var(--font-mono)] transition-colors hover:bg-white/5"
-        style={{ color: "var(--fg-muted)", border: "1px solid var(--border)" }}
-      >
-        <span className="material-symbols-outlined text-[14px]">model_training</span>
-        <span className="max-w-[180px] truncate">{value || "Select model"}</span>
-        <span className="material-symbols-outlined text-[12px]">expand_more</span>
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div
-            className="absolute top-full mt-1 left-0 z-20 min-w-[240px] max-w-[320px] rounded-lg shadow-lg py-1 max-h-72 overflow-auto"
-            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-          >
-            {groups.map((g) => (
-              <div key={g.key}>
-                <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-[0.06em] font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>{g.label}</div>
-                {g.items.map((m) => (
-                  <button
-                    key={`${g.key}:${m.id}`}
-                    onClick={() => { onChange(m.id); setOpen(false); }}
-                    className="w-full text-left px-3 py-1.5 text-[12px] font-[family-name:var(--font-mono)] transition-colors hover:bg-white/5 flex items-center gap-2"
-                    style={{ color: m.id === value ? "var(--accent)" : "var(--fg-secondary)" }}
-                  >
-                    {m.id === value ? (
-                      <span className="material-symbols-outlined text-[14px]" style={{ color: "var(--accent)" }}>check</span>
-                    ) : <span className="w-[14px]" />}
-                    <span className="truncate">{m.id}</span>
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-        </>
+    <div className="animate-fade-in flex flex-col items-center pb-6 pt-[6vh] text-center">
+      <div className="grid h-14 w-14 place-items-center rounded-2xl border border-line bg-surface text-fg shadow-xs">
+        <Icon name="terminal" size={24} />
+      </div>
+      <h2 className="mt-5 text-[24px] font-semibold tracking-tight text-fg">What should the agent work on?</h2>
+      {agent ? (
+        <p className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[14px] text-fg-3">
+          <StatusDot tone="success" />
+          <span>
+            Connected to <span className="font-medium text-fg-2">{agent.name}</span>
+            {agent.workspace && <> · {agent.workspace}</>}
+          </span>
+          <span className="text-fg-4">·</span>
+          <span>{modeLabel} mode</span>
+        </p>
+      ) : (
+        <div className="mt-2 flex flex-col items-center gap-3">
+          <p className="text-[14px] text-fg-3">No agent selected. Pick one to let it read files and run commands.</p>
+          <Button size="sm" variant="secondary" icon="dns" onClick={onChooseAgent}>Choose an agent</Button>
+        </div>
       )}
+      <div className="mt-8 grid w-full gap-2.5 sm:grid-cols-2">
+        {AGENT_STARTERS.map((s) => (
+          <button
+            key={s.title}
+            type="button"
+            onClick={() => onPick(s.prompt)}
+            className="group flex items-start gap-3 rounded-2xl border border-line bg-surface p-3.5 text-left transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-sm"
+          >
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg-2 transition-colors group-hover:text-fg">
+              <Icon name={s.icon} size={15} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[14px] font-medium text-fg">{s.title}</span>
+              <span className="mt-0.5 line-clamp-2 block text-[12.5px] leading-snug text-fg-3">{s.prompt}</span>
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -787,10 +519,12 @@ export default function AgentConversationPage() {
   const id = params.id as string;
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [title, setTitle] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [streamContent, setStreamContent] = useState("");
   const [streamThinking, setStreamThinking] = useState("");
@@ -799,12 +533,13 @@ export default function AgentConversationPage() {
   const [searchPhase, setSearchPhase] = useState<"idle" | "searching" | "reading" | "answering">("idle");
   const [searchResults, setSearchResults] = useState<{ title: string; url: string }[]>([]);
   const [showSkills, setShowSkills] = useState(false);
-  const [showTools, setShowTools] = useState(false);
   const [skillsList, setSkillsList] = useState<{ id: string; name: string; content: string; category: string }[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<AgentInfo | null>(null);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [agentsList, setAgentsList] = useState<AgentInfo[]>([]);
   const [showAgentPanel, setShowAgentPanel] = useState(true);
+  // Below the lg breakpoint the panel opens as a sheet instead of a column.
+  const [mobilePanel, setMobilePanel] = useState(false);
   const [panelTab, setPanelTab] = useState<"agents" | "files">("agents");
   const [filesAgent, setFilesAgent] = useState<AgentInfo | null>(null);
   type FEntry = { name: string; type: string; size?: number };
@@ -846,11 +581,15 @@ export default function AgentConversationPage() {
   const [slashSelected, setSlashSelected] = useState(0);
   const [modelMenuSignal, setModelMenuSignal] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const promptApplied = useRef(false);
   const stopRef = useRef<() => void>(() => {});
   const streamingRef = useRef(false);
   streamingRef.current = streaming;
+  const nearBottom = useNearBottom(scrollRef, !loading);
+  // Keyed on `loading` too: a ?prompt= prefill lands before the textarea mounts.
+  useAutoGrow(taRef, loading ? "" : input, 200);
 
   // ESC anywhere interrupts a running agent turn.
   useEffect(() => {
@@ -863,6 +602,14 @@ export default function AgentConversationPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Escape closes the mobile panel sheet.
+  useEffect(() => {
+    if (!mobilePanel) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMobilePanel(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobilePanel]);
 
   function loadAgents() {
     agentsApi.list().then((list: AgentInfo[]) => {
@@ -885,7 +632,6 @@ export default function AgentConversationPage() {
     loadAgents();
     const t = setInterval(loadAgents, 5000);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function disconnectAgent(agentId: string) {
@@ -1036,6 +782,7 @@ export default function AgentConversationPage() {
         const m = data.model || "";
         setModel(m);
         setSelectedModel(m);
+        setTitle(data.title || null);
         setMessages(
           (data.messages || []).map(
             (m: { id: string; role: string; content: string; thinking?: string; message_type?: string; tool_calls_json?: ToolCall[]; tool_call_id?: string }) => ({
@@ -1059,6 +806,7 @@ export default function AgentConversationPage() {
         }
       })
       .catch(() => {
+        setLoadError(true);
         toast("Failed to load conversation", "error");
       })
       .finally(() => setLoading(false));
@@ -1070,10 +818,11 @@ export default function AgentConversationPage() {
     const el = scrollRef.current;
     if (!el) return;
     // Only auto-scroll if the user is already near the bottom, so they can scroll up
-    // to read earlier messages while the model is still generating.
+    // to read earlier messages while the model is still generating. Tool steps and
+    // approval prompts count too, so a blocking prompt doesn't land off-screen.
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
     if (nearBottom) el.scrollTo({ top: el.scrollHeight });
-  }, [messages, streamContent, streamThinking]);
+  }, [messages, streamContent, streamThinking, toolCalls, pendingPermission]);
 
   // When a response finishes (streaming ends), snap to the end so the new complete
   // answer is fully visible — even if the user scrolled up while it was generating.
@@ -1451,6 +1200,23 @@ export default function AgentConversationPage() {
   function insertSkill(content: string) {
     setInput((prev) => prev + content);
     setShowSkills(false);
+    requestAnimationFrame(() => taRef.current?.focus());
+  }
+
+  function submit() {
+    if (chatMode === "research") sendResearch();
+    else if (chatMode === "search") sendWithSearch();
+    else send();
+  }
+
+  function pickStarter(prompt: string) {
+    setInput(prompt);
+    requestAnimationFrame(() => {
+      const el = taRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(prompt.length, prompt.length);
+    });
   }
 
   function handleSlashCommand(cmd: string) {
@@ -1543,22 +1309,96 @@ export default function AgentConversationPage() {
     setSlashSelected(0);
   }
 
-  if (loading) {
+  if (loading) return <LoadingState label="Loading conversation…" />;
+
+  const onlineAgents = agentsList.filter((a) => a.status === "online");
+  const onlineCount = onlineAgents.length;
+  const currentMode = AGENT_MODES.find((m) => m.id === agentMode) ?? AGENT_MODES[0];
+  const empty = messages.length === 0 && !streaming;
+  const placeholder = streaming
+    ? "The agent is working… press Esc to stop"
+    : chatMode === "research" ? "What would you like to research?"
+    : chatMode === "search" ? "Search the web…"
+    : selectedAgent ? `Message ${selectedAgent.name}…` : "Select an agent below…";
+
+  // Consecutive assistant/tool-call messages form one turn under a single header.
+  const groups: { role: "user" | "assistant"; items: { m: Message; i: number }[] }[] = [];
+  messages.forEach((m, i) => {
+    // Tool-role messages are shown inline with the tool_call that produced them.
+    if (m.role === "tool") return;
+    const role = m.role === "user" ? "user" : "assistant";
+    const last = groups[groups.length - 1];
+    if (role === "assistant" && last?.role === "assistant") last.items.push({ m, i });
+    else groups.push({ role, items: [{ m, i }] });
+  });
+
+  // Live (in-flight) turn.
+  const liveSearch = streaming && !streamContent && !streamThinking && searchPhase !== "idle";
+  const liveTyping = streaming && !streamContent && !streamThinking && searchPhase === "idle" && !researchProgress && !pendingPermission;
+  const showLive = (streaming && (toolCalls.length > 0 || !!streamContent || !!streamThinking || liveTyping)) || !!pendingPermission;
+
+  function renderAssistantItem(m: Message, i: number) {
+    // Tool call assistant messages — thinking, any prose, then one block per tool call.
+    if (m.role === "assistant" && m.message_type === "tool_call" && m.tool_calls_json) {
+      const toolResults = messages.filter(rm => rm.role === "tool" && m.tool_calls_json?.some(tc => tc.id === rm.tool_call_id));
+      const parsedTc = parseThinkTags(m.content || "");
+      const tcThinking = m.thinking || parsedTc.thinking;
+      const tcText = parsedTc.content;
+      return (
+        <div key={m.id || i} className="flex flex-col gap-2">
+          {tcThinking && <ThinkingBlock content={tcThinking} />}
+          {tcText && <Markdown text={tcText} />}
+          <div className="flex flex-col gap-1.5">
+            {m.tool_calls_json.map((tc, j) => {
+              let params: Record<string, string> = {};
+              try { params = JSON.parse(tc.arguments || "{}"); } catch { /* skip */ }
+              const resultMsg = toolResults.find(rm => rm.tool_call_id === tc.id);
+              let result: unknown = undefined;
+              let error: string | undefined;
+              let success: boolean | undefined;
+              if (resultMsg) {
+                try {
+                  const parsed = JSON.parse(resultMsg.content);
+                  if (parsed.error) { error = parsed.error; success = false; }
+                  else { result = parsed; success = true; }
+                } catch { result = resultMsg.content; success = true; }
+              }
+              return <ToolCallBlock key={j} tool={tc.name} params={params} result={result} error={error} success={success} />;
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (m.role === "assistant" && isErrorText(m.content)) {
+      return (
+        <Notice key={m.id || i} tone="error" title={m.content.startsWith("Research failed") ? "Research failed" : "The agent ran into a problem"}>
+          {m.content.replace(/^(Error: |Research failed: )/, "")}
+        </Notice>
+      );
+    }
+
     return (
-      <div className="flex-1 flex items-center justify-center" style={{ color: "var(--fg-muted)" }}>
-        <svg className="animate-spin h-5 w-5 mr-2" viewBox="0 0 24 24">
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
-        Loading conversation...
+      <div key={m.id || i} className="group/msg">
+        {m.role === "assistant" && m.thinking && <ThinkingBlock content={m.thinking} />}
+        {m.content && <Markdown text={m.content} sources={extractSources(m.content)} />}
+        {(m.content || (m.role === "assistant" && m.interrupted)) && (
+          <div className="mt-2 flex items-center gap-1">
+            {m.content && <CopyMessage text={m.content} />}
+            {m.role === "assistant" && m.interrupted && (
+              <span className="inline-flex items-center gap-1.5 px-2 text-[12.5px] text-fg-3">
+                <Icon name="stop_circle" size={14} />
+                Stopped by you
+              </span>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
-  const onlineCount = agentsList.filter((a) => a.status === "online").length;
-
   // Recursive file-tree renderer for the Files panel.
-  function renderTree(dir: string, depth: number): React.ReactNode {
+  function renderTree(dir: string, depth: number): ReactNode {
     const entries = fTree[dir];
     if (!entries) return null;
     const sorted = [...entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
@@ -1566,322 +1406,661 @@ export default function AgentConversationPage() {
       const full = dir ? `${dir}/${e.name}` : e.name;
       const isOpen = fOpen.has(full);
       const changed = fChanged.has(full) || [...fChanged].some((c) => c.split("/").pop() === e.name);
+      const isDir = e.type === "dir";
       return (
         <div key={full}>
           <button
-            onClick={() => (e.type === "dir" ? toggleDir(full) : viewAgentFile(full))}
-            className="w-full flex items-center gap-1 py-1 pr-2 text-left text-[12px] transition-colors hover:bg-white/5"
-            style={{ paddingLeft: 6 + depth * 12 }}
+            type="button"
+            onClick={() => (isDir ? toggleDir(full) : viewAgentFile(full))}
+            aria-expanded={isDir ? isOpen : undefined}
+            className="flex h-7 w-full items-center gap-1.5 rounded-lg pr-2 text-left text-[13px] transition-colors hover:bg-surface-2"
+            style={{ paddingLeft: 6 + depth * 14 }}
           >
-            {e.type === "dir" ? (
-              <span className={`material-symbols-outlined text-[14px] shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} style={{ color: "var(--fg-muted)" }}>chevron_right</span>
+            {isDir ? (
+              <Icon name="chevron_right" size={14} className={cx("text-fg-4 transition-transform", isOpen && "rotate-90")} />
             ) : (
               <span className="w-[14px] shrink-0" />
             )}
-            <span className="material-symbols-outlined text-[14px] shrink-0" style={{ color: e.type === "dir" ? "#a855f7" : "var(--fg-muted)" }}>
-              {e.type === "dir" ? "folder" : "description"}
-            </span>
-            <span className="truncate flex-1" style={{ color: changed ? "var(--success)" : "var(--fg-secondary)" }}>{e.name}</span>
-            {changed && <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--success)" }} title="Changed by agent" />}
-            {e.type !== "dir" && e.size != null && !changed && (
-              <span className="text-[10px] font-[family-name:var(--font-mono)] shrink-0" style={{ color: "var(--fg-muted)" }}>
-                {e.size > 1024 ? `${(e.size / 1024).toFixed(1)}K` : `${e.size}B`}
+            <Icon name={isDir ? (isOpen ? "folder_open" : "folder") : "description"} size={15} className={isDir ? "text-fg-2" : "text-fg-4"} />
+            <span className={cx("min-w-0 flex-1 truncate", changed ? "font-medium text-success" : "text-fg-2")}>{e.name}</span>
+            {changed && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" title="Changed by agent">
+                <span className="sr-only">Changed by agent</span>
               </span>
             )}
+            {!isDir && e.size != null && !changed && (
+              <span className="shrink-0 text-[11.5px] text-fg-4 tabular">{fmtSize(e.size)}</span>
+            )}
           </button>
-          {e.type === "dir" && isOpen && renderTree(full, depth + 1)}
+          {isDir && isOpen && renderTree(full, depth + 1)}
         </div>
       );
     });
   }
 
-  return (
-    <div className="flex h-full">
-    <div className="flex flex-col h-full flex-1 min-w-0">
-      {/* Header with model selector + Agent Mode */}
-      <div
-        className="flex items-center justify-between px-4 py-2 shrink-0 gap-3"
-        style={{ borderBottom: "1px solid var(--border)" }}
-      >
-        <div className="flex items-center gap-3">
-          <ModelSelector value={selectedModel} onChange={(m) => {
-            const prev = model;
-            setSelectedModel(m); setModel(m);
-            conversations.update(id, { model: m }).catch(() => {
-              setSelectedModel(prev); setModel(prev);
-              toast("Couldn't switch model — please retry", "error");
-            });
-          }} openSignal={modelMenuSignal} />
-          <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold"
-            style={{ background: "rgba(168,85,247,0.12)", color: "#a855f7" }}
-          >
-            <span className="material-symbols-outlined text-[14px]">terminal</span>
-            Agent Mode
-          </div>
-          {selectedModel && selectedModel !== model && (
-            <span
-              className="text-[11px] font-[family-name:var(--font-mono)] px-2 py-0.5 rounded"
-              style={{ color: "var(--accent)", background: "var(--accent-subtle)" }}
-            >
-              Model override active
-            </span>
-          )}
+  // Agents / Files panel. Rendered as a column on desktop and as a sheet on mobile.
+  function renderPanel(onClose: () => void) {
+    return (
+      <>
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+          <Segmented
+            size="sm"
+            ariaLabel="Panel view"
+            value={panelTab}
+            onChange={(v) => {
+              if (v === "agents") { setPanelTab("agents"); return; }
+              setPanelTab("files");
+              if (!filesAgent) { const a = selectedAgent || agentsList.find((x) => x.status === "online"); if (a) openFilesFor(a); }
+            }}
+            items={[
+              { value: "agents", icon: "dns", label: <>Agents <span className="tabular text-fg-4">{agentsList.length}</span></> },
+              { value: "files", icon: "folder", label: "Files" },
+            ]}
+          />
+          <IconButton icon="close" label="Close panel" size="sm" onClick={onClose} />
         </div>
-        <div className="flex items-center gap-3">
-          <Link
-            href={`/chat/${id}`}
-            className="flex items-center gap-1 text-[12px] transition-colors hover:opacity-80"
-            style={{ color: "var(--fg-muted)" }}
-          >
-            <span className="material-symbols-outlined text-[14px]">arrow_back</span>
-            Chat
-          </Link>
-          <button
-            onClick={() => setShowAgentPanel(!showAgentPanel)}
-            className="flex items-center gap-1 text-[12px] px-2 py-1 rounded-md transition-colors hover:bg-white/5"
-            style={showAgentPanel ? { color: "#a855f7", background: "rgba(168,85,247,0.12)" } : { color: "var(--fg-muted)" }}
-            title="Toggle agents panel"
-          >
-            <span className="material-symbols-outlined text-[14px]">dns</span>
-            <span className="hidden md:inline">Agents</span>
-            {onlineCount > 0 && (
-              <span className="text-[10px] font-bold px-1.5 rounded-full" style={{ background: "var(--success)", color: "#fff" }}>{onlineCount}</span>
-            )}
-          </button>
-        </div>
-      </div>
 
-      {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-auto px-4 py-6">
-        <div className="max-w-3xl mx-auto space-y-5">
-          {messages.length === 0 && !streaming && (
-            <div className="flex flex-col items-center justify-center h-[60vh]" style={{ color: "var(--fg-muted)" }}>
-              <span className="material-symbols-outlined text-[48px] mb-3">terminal</span>
-              <p className="text-[14px]">Agent mode &mdash; tools and commands available</p>
-              {selectedAgent ? (
-                <p className="text-[12px] mt-1" style={{ color: "var(--fg-muted)" }}>
-                  Connected to <span className="font-semibold" style={{ color: "var(--fg-secondary)" }}>{selectedAgent.name}</span>
-                </p>
-              ) : (
-                <p className="text-[12px] mt-1" style={{ color: "var(--fg-muted)" }}>
-                  No agent selected &mdash; pick one from the toolbar below
-                </p>
+        {panelTab === "files" && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* sub-tabs: Tree | Changes + refresh */}
+            <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+              <Segmented
+                size="sm"
+                ariaLabel="Files view"
+                value={filesSubTab}
+                onChange={(v) => {
+                  if (v === "tree") { setFilesSubTab("tree"); return; }
+                  setFilesSubTab("changes"); setChDiff(null); if (chState === "idle") loadChanges();
+                }}
+                items={[
+                  { value: "tree", icon: "account_tree", label: "Tree" },
+                  {
+                    value: "changes",
+                    icon: "difference",
+                    label: (
+                      <>
+                        Changes
+                        {chFiles.length > 0 && (
+                          <span className="rounded-full bg-primary px-1.5 text-[11px] leading-[18px] text-on-primary tabular">{chFiles.length}</span>
+                        )}
+                      </>
+                    ),
+                  },
+                ]}
+              />
+              {filesAgent && (
+                <IconButton
+                  icon="refresh"
+                  label="Refresh"
+                  size="sm"
+                  className={cx("ml-auto", (fLoading || chLoading) && "[&_svg]:animate-spin")}
+                  onClick={() => (filesSubTab === "changes" ? loadChanges() : refreshTree())}
+                />
               )}
             </div>
-          )}
 
-          {messages.map((m, i) => {
-            // Skip tool-role messages — they're shown inline with the tool_call
-            if (m.role === "tool") return null;
+            {filesAgent && (
+              <div className="flex shrink-0 items-center gap-2 px-4 pt-2.5 text-[12.5px] text-fg-3">
+                <StatusDot tone={filesAgent.status === "online" ? "success" : "neutral"} />
+                <span className="min-w-0 truncate" title={filesAgent.workspace}>
+                  <span className="font-medium text-fg-2">{filesAgent.name}</span> · {filesAgent.workspace || "~"}
+                </span>
+              </div>
+            )}
 
-            // Tool call assistant messages — render thinking + ToolCallBlocks
-            if (m.role === "assistant" && m.message_type === "tool_call" && m.tool_calls_json) {
-              const toolResults = messages.filter(rm => rm.role === "tool" && m.tool_calls_json?.some(tc => tc.id === rm.tool_call_id));
-              const parsedTc = parseThinkTags(m.content || "");
-              const tcThinking = m.thinking || parsedTc.thinking;
-              const tcText = parsedTc.content;
-              return (
-                <div key={m.id || i} className="flex justify-start animate-fade-in">
-                  <div className="max-w-[85%] w-full">
-                    {tcThinking && <ThinkingBlock content={tcThinking} />}
-                    {tcText && <div className="mb-2 text-[14px] leading-[22px]"><MessageContent text={tcText} /></div>}
-                    {m.tool_calls_json.map((tc, j) => {
-                      let params: Record<string, string> = {};
-                      try { params = JSON.parse(tc.arguments || "{}"); } catch { /* skip */ }
-                      const resultMsg = toolResults.find(rm => rm.tool_call_id === tc.id);
-                      let result: unknown = undefined;
-                      let error: string | undefined;
-                      let success: boolean | undefined;
-                      if (resultMsg) {
-                        try {
-                          const parsed = JSON.parse(resultMsg.content);
-                          if (parsed.error) { error = parsed.error; success = false; }
-                          else { result = parsed; success = true; }
-                        } catch { result = resultMsg.content; success = true; }
-                      }
-                      return <ToolCallBlock key={j} tool={tc.name} params={params} result={result} error={error} success={success} />;
+            {/* ── Changes sub-tab ── */}
+            {filesSubTab === "changes" && (
+              <div className="min-h-0 flex-1 overflow-auto">
+                {!filesAgent ? (
+                  <EmptyState compact icon="dns" title="No agent selected" description="Pick an online agent to see what it changed." />
+                ) : chDiff ? (
+                  <div className="flex flex-col">
+                    <PanelBack label={chDiff.path} onBack={() => setChDiff(null)} />
+                    <div className="p-3"><DiffView diff={chDiff.lines} /></div>
+                  </div>
+                ) : chLoading && chState === "idle" ? (
+                  <LoadingState />
+                ) : chState === "nogit" ? (
+                  <EmptyState compact icon="hide_source" title="Not a git repository" description="There are no changes to track in this workspace." />
+                ) : chState === "clean" ? (
+                  <EmptyState compact icon="check_circle" title="Working tree clean" description="No uncommitted changes in this workspace." />
+                ) : chState === "idle" ? (
+                  <EmptyState
+                    compact
+                    icon="difference"
+                    title="Changes not loaded"
+                    description="Check the workspace for uncommitted git changes."
+                    action={<Button size="sm" variant="secondary" icon="refresh" onClick={loadChanges}>Check for changes</Button>}
+                  />
+                ) : (
+                  <ul className="p-2">
+                    {chFiles.map((f) => {
+                      const tone = f.status === "added" || f.status === "untracked" ? "text-success"
+                        : f.status === "deleted" ? "text-error"
+                        : f.status === "renamed" || f.status === "copied" ? "text-info"
+                        : "text-warning";
+                      const letter = (f.status[0] || "m").toUpperCase();
+                      return (
+                        <li key={f.path}>
+                          <button
+                            type="button"
+                            onClick={() => viewChange(f)}
+                            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-surface-2"
+                          >
+                            <span className={cx("w-4 shrink-0 text-center text-[12px] font-semibold", tone)} title={f.status}>
+                              {letter}<span className="sr-only"> {f.status}</span>
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-fg-2" title={f.path}>{f.path}</span>
+                            <span className="flex shrink-0 items-center gap-1 text-[12px] font-medium tabular">
+                              {f.added ? <span className="text-success">+{f.added}</span> : null}
+                              {f.removed ? <span className="text-error">-{f.removed}</span> : null}
+                            </span>
+                          </button>
+                        </li>
+                      );
                     })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {/* ── Tree sub-tab: file viewer OR tree ── */}
+            {filesSubTab === "tree" && (
+              <div className="min-h-0 flex-1 overflow-auto">
+                {fView ? (
+                  <div className="flex flex-col">
+                    <PanelBack label={fView.name} onBack={() => setFView(null)} />
+                    <div className="p-3">
+                      <CodeBlock code={fView.content} lang={langFromPath(fView.name)} className="!my-0" />
+                    </div>
+                  </div>
+                ) : !filesAgent ? (
+                  <EmptyState compact icon="folder_off" title="No workspace open" description="Pick an online agent to browse its files." />
+                ) : fLoading && !fTree[""] ? (
+                  <LoadingState />
+                ) : (fTree[""]?.length ?? 0) === 0 ? (
+                  <EmptyState compact icon="folder_open" title="Empty workspace" description="This folder has no files yet." />
+                ) : (
+                  <div className="p-2">{renderTree("", 0)}</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {panelTab === "agents" && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {agentsList.length === 0 ? (
+              <EmptyState
+                compact
+                icon="computer"
+                title="No agents connected"
+                description="Install the agent on a machine so it can read and edit code there."
+                action={<ButtonLink href="/chat/agents" size="sm" variant="secondary" icon="add">Install an agent</ButtonLink>}
+              />
+            ) : (
+              <ul className="flex flex-col gap-2.5">
+                {agentsList.map((agent) => {
+                  const isSel = selectedAgent?.id === agent.id;
+                  const tone = agent.status === "online" ? "success" : agent.status === "pending" ? "warning" : "neutral";
+                  return (
+                    <li
+                      key={agent.id}
+                      className={cx(
+                        "rounded-2xl border bg-surface p-3 transition-[border-color,box-shadow]",
+                        isSel ? "border-line-strong shadow-sm" : "border-line",
+                      )}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-fg-2">
+                          <Icon name={osIcon(agent.os)} size={16} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-[14px] font-semibold text-fg">{agent.name || agent.hostname || "Agent"}</span>
+                            {isSel && <Badge tone="solid">Active</Badge>}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-fg-3">
+                            <StatusDot tone={tone} />
+                            <span className="capitalize">{agent.status}</span>
+                            {agent.status !== "pending" && <span>· {agentRelTime(agent.last_seen)}</span>}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 truncate text-[12.5px] text-fg-3" title={`${agent.os || "Unknown"} · ${agent.workspace || "~"}`}>
+                        {osLabel(agent.os)} · {agent.workspace || "~"}
+                        {agent.tools && agent.tools.length > 0 && <> · {agent.tools.length} tools</>}
+                      </div>
+                      <div className="mt-3 flex items-center gap-1">
+                        {agent.status === "pending" ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            icon="check"
+                            className="flex-1"
+                            onClick={async () => { try { await agentsApi.approve(agent.id); loadAgents(); toast("Agent approved", "success"); } catch { toast("Approve failed", "error"); } }}
+                          >
+                            Approve
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant={isSel ? "subtle" : "secondary"}
+                            icon={isSel ? "check_circle" : "bolt"}
+                            className="flex-1"
+                            disabled={agent.status !== "online"}
+                            aria-pressed={isSel}
+                            title={isSel ? "Stop using this agent" : "Use this agent for the chat"}
+                            onClick={() => setSelectedAgent(isSel ? null : agent)}
+                          >
+                            {isSel ? "Active" : "Use"}
+                          </Button>
+                        )}
+                        <IconButton icon="folder" label="Browse files" size="sm" disabled={agent.status !== "online"} onClick={() => openFilesFor(agent)} />
+                        <Link
+                          href="/chat/agents"
+                          title="Terminal"
+                          aria-label="Open terminal"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg"
+                        >
+                          <Icon name="terminal" size={15} />
+                        </Link>
+                        <IconButton icon="link_off" label="Disconnect" size="sm" variant="danger-ghost" onClick={() => disconnectAgent(agent.id)} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <div className="shrink-0 border-t border-line p-3">
+          <ButtonLink href="/chat/agents" variant="ghost" size="sm" icon="settings" className="w-full">Manage agents</ButtonLink>
+        </div>
+      </>
+    );
+  }
+
+  const showSlashPanel = showSlashCommands && filteredSlash.length > 0;
+  // Typing "/" opens both lists; skills then only show when there are some.
+  const showSkillsPanel = showSkills && (skillsList.length > 0 || !showSlashPanel);
+
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header */}
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <h1 className="hidden min-w-0 truncate text-[15px] font-medium text-fg sm:block">{title || "Agent session"}</h1>
+            <span className="hidden shrink-0 md:inline-flex"><Badge icon="terminal">Agent mode</Badge></span>
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {selectedModel && selectedModel !== model && (
+              <span className="hidden shrink-0 md:inline-flex"><Badge tone="info">Model override active</Badge></span>
+            )}
+            <div className="min-w-0">
+              <ModelSelector
+                value={selectedModel}
+                align="end"
+                openSignal={modelMenuSignal}
+                onChange={(m) => {
+                  const prev = model;
+                  setSelectedModel(m); setModel(m);
+                  conversations.update(id, { model: m }).catch(() => {
+                    setSelectedModel(prev); setModel(prev);
+                    toast("Couldn't switch model — please retry", "error");
+                  });
+                }}
+              />
+            </div>
+            <ButtonLink href={`/chat/${id}`} variant="ghost" size="sm" icon="chat" className="shrink-0">
+              <span className="sr-only sm:not-sr-only">Chat view</span>
+            </ButtonLink>
+            {/* Desktop: toggles the panel column. */}
+            <span className="hidden shrink-0 lg:inline-flex">
+              <Button
+                variant={showAgentPanel ? "subtle" : "ghost"}
+                size="sm"
+                icon="dns"
+                aria-pressed={showAgentPanel}
+                title="Toggle agents panel"
+                onClick={() => setShowAgentPanel(!showAgentPanel)}
+              >
+                Agents
+                {onlineCount > 0 && (
+                  <span className="rounded-full bg-success-bg px-1.5 text-[11px] font-semibold leading-[18px] text-success tabular">{onlineCount}</span>
+                )}
+              </Button>
+            </span>
+            {/* Mobile and tablet: opens the panel as a sheet. */}
+            <span className="relative shrink-0 lg:hidden">
+              <IconButton icon="dns" label="Agents and files" size="sm" active={mobilePanel} onClick={() => setMobilePanel(true)} />
+              {onlineCount > 0 && (
+                <span className="pointer-events-none absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-success ring-2 ring-[var(--panel)]" aria-hidden />
+              )}
+            </span>
+          </div>
+        </header>
+
+        {/* Messages */}
+        <div className="relative min-h-0 flex-1">
+          <div ref={scrollRef} className="h-full overflow-y-auto px-4 sm:px-6">
+            <div className="mx-auto w-full max-w-[760px] py-8">
+              {loadError && (
+                <Notice
+                  tone="error"
+                  title="This conversation didn't load"
+                  action={<Button size="sm" variant="secondary" icon="refresh" onClick={() => window.location.reload()}>Reload</Button>}
+                >
+                  Check that the gateway is reachable, then reload.
+                </Notice>
+              )}
+
+              {empty && !loadError && (
+                <AgentWelcome
+                  agent={selectedAgent}
+                  modeLabel={currentMode.label}
+                  onPick={pickStarter}
+                  onChooseAgent={() => { loadAgents(); setShowAgentPicker(true); }}
+                />
+              )}
+
+              <div className="flex flex-col gap-8">
+                {groups.map((g) => {
+                  const first = g.items[0];
+                  if (g.role === "user") {
+                    const m = first.m;
+                    return (
+                      <div key={m.id || first.i} className="animate-fade-in">
+                        <UserBubble actions={<CopyMessage text={m.content} />}><Markdown text={m.content} /></UserBubble>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={first.m.id || first.i} className="animate-fade-in">
+                      <AssistantHeader model={model || undefined} />
+                      <div className="flex flex-col gap-4">
+                        {g.items.map(({ m, i }) => renderAssistantItem(m, i))}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* In-flight turn: live tool calls, a blocking approval, streamed text. */}
+                {liveSearch ? (
+                  <SearchIndicator phase={searchPhase} results={searchResults} />
+                ) : showLive && (
+                  <div className="animate-fade-in">
+                    <AssistantHeader model={model || undefined} />
+                    <div className="flex flex-col gap-3">
+                      {streaming && toolCalls.length > 0 && (
+                        <div className="flex flex-col gap-1.5">
+                          {toolCalls.map((tc, i) => <ToolCallBlock key={i} {...tc} isLive />)}
+                        </div>
+                      )}
+                      {/* Blocking approval — the turn is paused until this is answered. */}
+                      {pendingPermission && (
+                        <PermissionPrompt key={pendingPermission.id} req={pendingPermission} onReply={replyToPermission} />
+                      )}
+                      {streaming && (streamContent || streamThinking) && (
+                        <div>
+                          {streamThinking && <ThinkingBlock content={streamThinking} isStreaming={!streamContent} />}
+                          {streamContent && (
+                            <>
+                              <Markdown text={streamContent} streaming />
+                              <Caret />
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {liveTyping && <TypingIndicator label={toolCalls.length > 0 ? "Working" : "Generating"} />}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+          {!nearBottom && !empty && (
+            <JumpToLatest onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })} />
+          )}
+        </div>
+
+        {/* Composer */}
+        <div className="shrink-0 px-4 pb-4 pt-2 sm:px-6 sm:pb-5">
+          <div className="mx-auto w-full max-w-[760px]">
+            {/* Research progress */}
+            {researchProgress && (
+              <div className="mb-3 flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 shadow-xs" role="status" aria-live="polite">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface-2 text-fg-2">
+                  <Icon name="science" size={15} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-medium capitalize text-fg">{researchProgress.status}…</div>
+                  <div className="text-[12.5px] text-fg-3">
+                    {researchProgress.round > 0 ? `Round ${researchProgress.round} of 5` : "Planning the research"}
+                    {researchProgress.sources > 0 && ` · ${researchProgress.sources} sources read`}
+                  </div>
+                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface-3">
+                    <div
+                      className="h-full rounded-full bg-fg transition-[width] duration-500"
+                      style={{ width: `${Math.max(8, Math.min(100, (researchProgress.round / 5) * 100))}%` }}
+                    />
                   </div>
                 </div>
-              );
-            }
+                <Button size="sm" variant="ghost" onClick={stop}>Cancel</Button>
+              </div>
+            )}
 
-            return (
-            <div
-              key={m.id || i}
-              className={`flex ${m.role === "user" ? "justify-end" : "justify-start"} animate-fade-in`}
-            >
-              <div className="max-w-[85%]">
-                {m.role === "assistant" && m.thinking && (
-                  <ThinkingBlock content={m.thinking} />
-                )}
-                {m.role === "assistant" && (
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <div className="w-5 h-5 rounded flex items-center justify-center shrink-0" style={{ background: "var(--accent-subtle)" }}>
-                      <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--accent)" }}>smart_toy</span>
-                    </div>
-                    <span className="text-[12px]" style={{ color: "var(--fg-secondary)" }}>Assistant</span>
-                    {model && (
-                      <span className="font-[family-name:var(--font-mono)] text-[10px] rounded px-1.5 py-0.5" style={{ color: "var(--fg-muted)", background: "var(--surface)", border: "1px solid var(--border)" }}>
-                        {model}
-                      </span>
+            <ComposerShell
+              above={
+                (showSkillsPanel || showSlashPanel) && (
+                  <div className="animate-scale-in absolute bottom-full left-0 right-0 z-20 mb-2 flex max-h-[min(460px,60vh)] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-lg">
+                    {/* Skills picker */}
+                    {showSkillsPanel && (
+                      <div className={cx("overflow-y-auto p-1.5", showSlashPanel ? "max-h-[180px] shrink-0 border-b border-line" : "min-h-0")}>
+                        <div className="flex items-center justify-between px-2.5 pb-1 pt-1.5">
+                          <span className="text-[12.5px] font-medium text-fg-3">Skills</span>
+                          {!showSlashPanel && <span className="text-[12px] text-fg-4">Esc to close</span>}
+                        </div>
+                        {skillsList.length === 0 ? (
+                          <p className="px-2.5 py-3 text-[13px] text-fg-3">No skills yet. Create prompt templates on the Skills page.</p>
+                        ) : (
+                          skillsList.map((skill) => (
+                            <button
+                              key={skill.id}
+                              type="button"
+                              onClick={() => insertSkill(skill.content)}
+                              className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-surface-2"
+                            >
+                              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-fg-2">
+                                <Icon name="psychology" size={15} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[13.5px] font-medium text-fg">{skill.name}</span>
+                                <span className="block truncate text-[12.5px] text-fg-3">{skill.content.slice(0, 80)}</span>
+                              </span>
+                              {skill.category && <Badge>{skill.category}</Badge>}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    {/* Slash command palette */}
+                    {showSlashPanel && (
+                      <div className="min-h-0 overflow-y-auto p-1.5">
+                        <div className="flex items-center justify-between gap-3 px-2.5 pb-1 pt-1.5">
+                          <span className="text-[12.5px] font-medium text-fg-3">Commands</span>
+                          <span className="hidden text-[12px] text-fg-4 sm:inline">↑ ↓ to move · Tab to complete · Enter to run</span>
+                        </div>
+                        <div role="listbox" aria-label="Commands">
+                          {filteredSlash.map((cmd, i) => (
+                            <button
+                              key={cmd.name}
+                              type="button"
+                              role="option"
+                              aria-selected={i === slashSelected}
+                              ref={(el) => { if (i === slashSelected) el?.scrollIntoView({ block: "nearest" }); }}
+                              onClick={() => handleSlashCommand(cmd.name)}
+                              onMouseEnter={() => setSlashSelected(i)}
+                              className={cx(
+                                "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors",
+                                i === slashSelected ? "bg-surface-2" : "hover:bg-surface-2",
+                              )}
+                            >
+                              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-surface text-fg-2">
+                                <Icon name={cmd.icon} size={15} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[13.5px] font-medium text-fg">/{cmd.name}</span>
+                                <span className="block truncate text-[12.5px] text-fg-3">{cmd.description}</span>
+                              </span>
+                              {i === slashSelected && <Kbd>Tab</Kbd>}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
-                )}
-                <div
-                  className={`px-4 py-3 rounded-xl text-[14px] leading-[22px] ${m.role === "user" ? "text-white rounded-br-sm" : ""}`}
-                  style={
-                    m.role === "user"
-                      ? { background: "var(--accent)" }
-                      : { background: "var(--surface)", border: "1px solid var(--border)" }
-                  }
-                >
-                  {m.content && <MessageContent text={m.content} />}
-                  {m.role === "assistant" && m.interrupted && (
-                    <div className="flex items-center gap-1 mt-1.5 text-[11px]" style={{ color: "var(--fg-muted)" }}>
-                      <span className="material-symbols-outlined text-[13px]">stop_circle</span>
-                      Stopped by you
-                    </div>
+                )
+              }
+              toolbar={
+                <>
+                  <ComposerChip
+                    icon="psychology"
+                    label="Skills"
+                    active={showSkills}
+                    title="Skills (prompt templates)"
+                    onClick={() => { if (!showSkills) loadSkills(); setShowSkills(!showSkills); }}
+                  />
+                  <ComposerChip
+                    icon="search"
+                    label="Search"
+                    active={chatMode === "search"}
+                    title="Web search mode"
+                    onClick={() => setChatMode(chatMode === "search" ? "chat" : "search")}
+                  />
+                  <ComposerChip
+                    icon="travel_explore"
+                    label="Research"
+                    active={chatMode === "research"}
+                    title="Deep research mode"
+                    onClick={() => setChatMode(chatMode === "research" ? "chat" : "research")}
+                  />
+
+                  {/* Agent selector */}
+                  <Popover
+                    open={showAgentPicker}
+                    onOpenChange={setShowAgentPicker}
+                    side="top"
+                    align="start"
+                    width={290}
+                    trigger={(p) => (
+                      <button
+                        type="button"
+                        {...p}
+                        onClick={() => { loadAgents(); p.onClick(); }}
+                        aria-label={selectedAgent ? `Agent: ${selectedAgent.name}. Change agent` : "Choose an agent"}
+                        title={selectedAgent ? `${selectedAgent.name} · ${selectedAgent.workspace}` : "Choose an agent"}
+                        className={chipClass(!!selectedAgent)}
+                      >
+                        {selectedAgent ? <StatusDot tone="success" /> : <Icon name="terminal" size={14} />}
+                        <span className="hidden truncate sm:inline">{selectedAgent ? selectedAgent.name : "Agent"}</span>
+                        <Icon name="expand_more" size={13} className="text-fg-3" />
+                      </button>
+                    )}
+                  >
+                    <MenuItem icon="close" active={!selectedAgent} onClick={() => { setSelectedAgent(null); setShowAgentPicker(false); }}>
+                      No agent
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuLabel>Online</MenuLabel>
+                    {onlineAgents.length === 0 ? (
+                      <p className="px-2.5 py-2 text-[13px] text-fg-3">No agents online</p>
+                    ) : (
+                      onlineAgents.map((agent) => (
+                        <MenuItem
+                          key={agent.id}
+                          icon="computer"
+                          active={selectedAgent?.id === agent.id}
+                          description={agent.workspace}
+                          onClick={() => { setSelectedAgent(agent); setShowAgentPicker(false); }}
+                        >
+                          {agent.name}
+                        </MenuItem>
+                      ))
+                    )}
+                    <MenuSeparator />
+                    <MenuItem icon="settings" href="/chat/agents" onClick={() => setShowAgentPicker(false)}>Manage agents</MenuItem>
+                  </Popover>
+
+                  {/* Permission mode — only meaningful with an agent attached, so it
+                      appears alongside the agent rather than cluttering plain chat. */}
+                  {selectedAgent && (
+                    <Popover
+                      open={showModePicker}
+                      onOpenChange={setShowModePicker}
+                      side="top"
+                      align="start"
+                      width={300}
+                      trigger={(p) => (
+                        <button
+                          type="button"
+                          {...p}
+                          aria-label={`Permission mode: ${currentMode.label}. Change mode`}
+                          title={currentMode.hint}
+                          className={chipClass(agentMode !== "auto")}
+                        >
+                          <Icon name={currentMode.icon} size={14} />
+                          <span className="hidden sm:inline">{currentMode.label}</span>
+                          <Icon name="expand_more" size={13} className="text-fg-3" />
+                        </button>
+                      )}
+                    >
+                      <MenuLabel>Permission mode</MenuLabel>
+                      {AGENT_MODES.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={agentMode === m.id}
+                          onClick={() => { changeMode(m.id); setShowModePicker(false); }}
+                          className={cx(
+                            "flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors",
+                            agentMode === m.id ? "bg-surface-2" : "hover:bg-surface-2",
+                          )}
+                        >
+                          <Icon name={m.icon} size={16} className="mt-0.5 text-fg-2" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13.5px] font-medium text-fg">{m.label}</span>
+                            <span className="mt-0.5 block text-[12.5px] leading-snug text-fg-3">{m.hint}</span>
+                          </span>
+                          {agentMode === m.id && <Icon name="check" size={15} className="mt-0.5 text-fg" />}
+                        </button>
+                      ))}
+                    </Popover>
                   )}
-                </div>
-              </div>
-            </div>
-            );
-          })}
 
-          {/* Streaming tool calls */}
-          {streaming && toolCalls.length > 0 && (
-            <div className="flex justify-start animate-fade-in">
-              <div className="max-w-[85%] w-full">
-                {toolCalls.map((tc, i) => <ToolCallBlock key={i} {...tc} isLive />)}
-              </div>
-            </div>
-          )}
-          {/* Blocking approval — the turn is paused until this is answered. */}
-          {pendingPermission && (
-            <div className="flex justify-start">
-              <div className="max-w-[85%] w-full">
-                <PermissionPrompt req={pendingPermission} onReply={replyToPermission} />
-              </div>
-            </div>
-          )}
-          {streaming && (streamContent || streamThinking) && (
-            <div className="flex justify-start animate-fade-in">
-              <div className="max-w-[85%]">
-                {streamThinking && (
-                  <ThinkingBlock content={streamThinking} isStreaming={!streamContent} />
-                )}
-                {streamContent && (
-                  <>
-                    <div className="flex items-center gap-2 mb-1.5">
-                      <div className="w-5 h-5 rounded flex items-center justify-center shrink-0" style={{ background: "var(--accent-subtle)" }}>
-                        <span className="material-symbols-outlined text-[12px]" style={{ color: "var(--accent)" }}>smart_toy</span>
-                      </div>
-                      <span className="text-[12px]" style={{ color: "var(--fg-secondary)" }}>Assistant</span>
-                    </div>
-                    <div className="px-4 py-3 rounded-xl text-[14px] leading-[22px]" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-                      <MessageContent text={streamContent} />
-                      <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse rounded-sm" style={{ background: "var(--accent)" }} />
-                    </div>
-                  </>
-                )}
-                {!streamContent && !streamThinking && (
-                  <div className="flex items-center gap-2 text-[13px]" style={{ color: "var(--fg-muted)" }}>
-                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    Generating...
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {streaming && !streamContent && !streamThinking && (
-            searchPhase !== "idle" ? (
-              <SearchIndicator phase={searchPhase} results={searchResults} />
-            ) : (
-              <div className="flex justify-start animate-fade-in">
-                <div className="flex items-center gap-2 text-[13px]" style={{ color: "var(--fg-muted)" }}>
-                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Generating...
-                </div>
-              </div>
-            )
-          )}
-        </div>
-      </div>
-
-      {/* Research progress */}
-      {researchProgress && (
-        <div className="px-4 py-3" style={{ borderTop: "1px solid var(--border)", background: "var(--accent-subtle)" }}>
-          <div className="max-w-3xl mx-auto flex items-center gap-3">
-            <div className="w-4 h-4 rounded-full border-2 border-t-transparent animate-spin shrink-0" style={{ borderColor: "var(--accent)", borderTopColor: "transparent" }} />
-            <div className="flex-1 text-[13px]" style={{ color: "var(--accent)" }}>
-              <span className="font-semibold capitalize">{researchProgress.status}</span>
-              {researchProgress.round > 0 && <span> · Round {researchProgress.round}/5</span>}
-              {researchProgress.sources > 0 && <span> · {researchProgress.sources} sources</span>}
-            </div>
-            <button onClick={stop} className="text-[12px] px-2 py-1 rounded transition-colors hover:bg-white/10" style={{ color: "var(--fg-muted)" }}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* Input */}
-      <div className="px-4 pt-3 pb-2" style={{ borderTop: researchProgress ? "none" : "1px solid var(--border)", background: "var(--bg)" }}>
-        <div className="max-w-3xl mx-auto">
-          {/* Skills picker dropdown */}
-          {showSkills && skillsList.length > 0 && (
-            <div className="mb-2 rounded-lg border overflow-hidden max-h-[200px] overflow-y-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-              {skillsList.map((skill) => (
-                <button
-                  key={skill.id}
-                  onClick={() => insertSkill(skill.content)}
-                  className="w-full flex items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-white/5"
-                >
-                  <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--accent)" }}>psychology</span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium" style={{ color: "var(--fg)" }}>{skill.name}</div>
-                    <div className="text-[11px] truncate" style={{ color: "var(--fg-muted)" }}>{skill.content.slice(0, 60)}...</div>
-                  </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded ml-auto shrink-0 font-[family-name:var(--font-mono)]" style={{ background: "var(--bg-muted)", color: "var(--fg-muted)" }}>{skill.category}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Slash command palette */}
-          {showSlashCommands && filteredSlash.length > 0 && (
-            <div className="mb-2 rounded-lg border overflow-hidden max-h-[300px] overflow-y-auto" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-              {filteredSlash.map((cmd, i) => (
-                <button key={cmd.name}
-                  ref={(el) => { if (i === slashSelected) el?.scrollIntoView({ block: "nearest" }); }}
-                  onClick={() => handleSlashCommand(cmd.name)}
-                  onMouseEnter={() => setSlashSelected(i)}
-                  className="w-full flex items-center gap-3 px-3 py-2 text-left transition-colors"
-                  style={{ background: i === slashSelected ? "var(--accent-subtle)" : "transparent" }}>
-                  <span className="material-symbols-outlined text-[16px]" style={{ color: "var(--accent)" }}>{cmd.icon}</span>
-                  <div>
-                    <div className="text-[13px] font-medium font-[family-name:var(--font-mono)]" style={{ color: "var(--fg)" }}>/{cmd.name}</div>
-                    <div className="text-[11px]" style={{ color: "var(--fg-muted)" }}>{cmd.description}</div>
-                  </div>
-                  {i === slashSelected && (
-                    <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)", border: "1px solid var(--border)" }}>tab</span>
+                  <div className="flex-1" />
+                  {streaming ? (
+                    <SendButton mode="stop" onClick={stop} label="Stop the agent (Esc)" />
+                  ) : (
+                    <SendButton
+                      mode="send"
+                      onClick={submit}
+                      disabled={!input.trim()}
+                      icon={chatMode === "research" ? "travel_explore" : chatMode === "search" ? "search" : "arrow_upward"}
+                      label={chatMode === "research" ? "Start research" : chatMode === "search" ? "Search the web" : "Send message"}
+                    />
                   )}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Input box */}
-          <div className="rounded-xl" style={{ border: "1px solid var(--border)" }}>
-            <div className="flex items-end gap-2 px-3 py-2">
+                </>
+              }
+            >
+              <label htmlFor="agent-composer" className="sr-only">{placeholder}</label>
               <textarea
+                id="agent-composer"
+                ref={taRef}
                 value={input}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1898,6 +2077,7 @@ export default function AgentConversationPage() {
                   else if (showSkills && !val.includes("/")) setShowSkills(false);
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   // Slash palette keyboard navigation (arrows / tab / enter)
                   if (showSlashCommands && filteredSlash.length > 0) {
                     if (e.key === "ArrowDown") {
@@ -1923,375 +2103,43 @@ export default function AgentConversationPage() {
                   }
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    chatMode === "research" ? sendResearch() : chatMode === "search" ? sendWithSearch() : send();
+                    submit();
                   }
-                  if (e.key === "Escape") { setShowSkills(false); setShowTools(false); setShowSlashCommands(false); setShowAgentPicker(false); }
+                  if (e.key === "Escape") { setShowSkills(false); setShowSlashCommands(false); setShowAgentPicker(false); }
                 }}
                 rows={1}
-                className="flex-1 bg-transparent py-1.5 text-[14px] focus:outline-none resize-none max-h-[150px]"
-                style={{ color: "var(--fg)" }}
-                placeholder={chatMode === "research" ? "What would you like to research?" : chatMode === "search" ? "Search the web..." : selectedAgent ? `Message ${selectedAgent.name}...` : "Select an agent below..."}
                 disabled={streaming}
-                onInput={(e) => {
-                  const el = e.target as HTMLTextAreaElement;
-                  el.style.height = "auto";
-                  el.style.height = Math.min(el.scrollHeight, 150) + "px";
-                }}
+                placeholder={placeholder}
+                className="block max-h-[200px] w-full resize-none bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed text-fg placeholder:text-fg-4 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
-              {streaming ? (
-                <button onClick={stop} className="bg-[#f43f5e] hover:bg-[#e11d48] text-white w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">stop</span>
-                </button>
-              ) : (
-                <button
-                  onClick={chatMode === "research" ? sendResearch : chatMode === "search" ? sendWithSearch : send}
-                  disabled={!input.trim()}
-                  className="t-btn w-9 h-9 rounded-lg flex items-center justify-center transition-colors disabled:opacity-40 shrink-0"
-                >
-                  <span className="material-symbols-outlined text-[18px]">
-                    {chatMode === "research" ? "travel_explore" : chatMode === "search" ? "search" : "arrow_upward"}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {/* Bottom tool bar */}
-            <div className="flex items-center gap-1 px-2 py-1.5 rounded-b-xl" style={{ borderTop: "1px solid var(--border)", background: "var(--bg-muted)" }}>
-              {/* + button */}
-              <button
-                onClick={() => setShowTools(!showTools)}
-                className="w-7 h-7 rounded-md flex items-center justify-center transition-colors hover:bg-white/5"
-                style={{ color: showTools ? "var(--accent)" : "var(--fg-muted)" }}
-                title="More tools"
-              >
-                <span className="material-symbols-outlined text-[18px]" style={{ transform: showTools ? "rotate(45deg)" : "none", transition: "transform 0.2s" }}>add</span>
-              </button>
-
-              {/* Skills */}
-              <button
-                onClick={() => { if (!showSkills) loadSkills(); setShowSkills(!showSkills); setShowTools(false); }}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition-colors hover:bg-white/5"
-                style={{ color: showSkills ? "var(--accent)" : "var(--fg-muted)" }}
-                title="Skills (prompt templates)"
-              >
-                <span className="material-symbols-outlined text-[14px]">psychology</span>
-                <span className="hidden sm:inline">Skills</span>
-              </button>
-
-              {/* Search */}
-              <button
-                onClick={() => setChatMode(chatMode === "search" ? "chat" : "search")}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition-colors hover:bg-white/5"
-                style={chatMode === "search" ? { color: "var(--accent)", background: "var(--accent-subtle)" } : { color: "var(--fg-muted)" }}
-                title="Web search mode"
-              >
-                <span className="material-symbols-outlined text-[14px]">search</span>
-                <span className="hidden sm:inline">Search</span>
-              </button>
-
-              {/* Research */}
-              <button
-                onClick={() => setChatMode(chatMode === "research" ? "chat" : "research")}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition-colors hover:bg-white/5"
-                style={chatMode === "research" ? { color: "var(--accent)", background: "var(--accent-subtle)" } : { color: "var(--fg-muted)" }}
-                title="Deep research mode"
-              >
-                <span className="material-symbols-outlined text-[14px]">travel_explore</span>
-                <span className="hidden sm:inline">Research</span>
-              </button>
-
-              {/* Agent selector */}
-              <div className="relative">
-                <button
-                  onClick={() => { loadAgents(); setShowAgentPicker(!showAgentPicker); }}
-                  className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition-colors hover:bg-white/5"
-                  style={selectedAgent ? { color: "#a855f7", background: "rgba(168,85,247,0.12)" } : { color: "var(--fg-muted)" }}
-                >
-                  <span className="material-symbols-outlined text-[14px]">terminal</span>
-                  <span className="hidden sm:inline">{selectedAgent ? selectedAgent.name : "Agent"}</span>
-                </button>
-                {showAgentPicker && (
-                  <div className="absolute bottom-full left-0 mb-1 rounded-lg border min-w-[220px] max-w-[320px] max-h-[300px] flex flex-col z-50 shadow-xl" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-                    <button onClick={() => { setSelectedAgent(null); setShowAgentPicker(false); }} className="w-full flex items-center gap-2 px-3 py-2 text-[12px] hover:bg-white/5 shrink-0 rounded-t-lg" style={{ color: "var(--fg-secondary)", borderBottom: "1px solid var(--border)" }}>
-                      <span className="material-symbols-outlined text-[14px]">close</span> No agent
-                    </button>
-                    <div className="overflow-y-auto">
-                      {agentsList.filter(a => a.status === "online").length === 0 && (
-                        <div className="px-3 py-2 text-[11px]" style={{ color: "var(--fg-muted)" }}>
-                          No agents online
-                        </div>
-                      )}
-                      {agentsList.filter(a => a.status === "online").map(agent => (
-                        <button key={agent.id} onClick={() => { setSelectedAgent(agent); setShowAgentPicker(false); }}
-                          className="w-full flex items-center gap-2 px-3 py-2 text-[12px] hover:bg-white/5"
-                          style={{ color: selectedAgent?.id === agent.id ? "#a855f7" : "var(--fg-secondary)" }}>
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: "var(--success)" }} />
-                          <span className="truncate">{agent.name} <span style={{ color: "var(--fg-muted)" }}>&middot; {agent.workspace}</span></span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Permission mode — only meaningful with an agent attached, so it
-                  appears alongside the agent rather than cluttering plain chat. */}
-              {selectedAgent && (
-                <div className="relative">
-                  <button
-                    onClick={() => setShowModePicker(!showModePicker)}
-                    className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition-colors hover:bg-white/5"
-                    style={agentMode === "auto"
-                      ? { color: "var(--fg-muted)" }
-                      : { color: "var(--accent)", background: "var(--bg-muted)" }}
-                    title={AGENT_MODES.find(m => m.id === agentMode)?.hint}
-                  >
-                    <span className="material-symbols-outlined text-[14px]">
-                      {AGENT_MODES.find(m => m.id === agentMode)?.icon}
-                    </span>
-                    <span className="hidden sm:inline">
-                      {AGENT_MODES.find(m => m.id === agentMode)?.label}
-                    </span>
-                  </button>
-                  {showModePicker && (
-                    <div className="absolute bottom-full left-0 mb-1 rounded-lg border min-w-[260px] z-50 shadow-xl overflow-hidden"
-                      style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-                      {AGENT_MODES.map(m => (
-                        <button key={m.id}
-                          onClick={() => { changeMode(m.id); setShowModePicker(false); }}
-                          className="w-full flex items-start gap-2 px-3 py-2 text-left hover:bg-white/5"
-                          style={{ color: agentMode === m.id ? "var(--accent)" : "var(--fg-secondary)" }}>
-                          <span className="material-symbols-outlined text-[15px] mt-[1px]">{m.icon}</span>
-                          <span className="flex-1">
-                            <span className="block text-[12px]">{m.label}</span>
-                            <span className="block text-[10px] leading-[14px]" style={{ color: "var(--fg-muted)" }}>
-                              {m.hint}
-                            </span>
-                          </span>
-                          {agentMode === m.id && (
-                            <span className="material-symbols-outlined text-[14px]">check</span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex-1" />
-              <span className="text-[10px] font-[family-name:var(--font-mono)] hidden sm:block" style={{ color: "var(--fg-muted)" }}>
-                {chatMode !== "chat" && <span style={{ color: "var(--accent)" }}>{chatMode === "search" ? "Search" : "Research"} · </span>}
-                {streaming
-                  ? <span style={{ color: "var(--accent)" }}>Esc to stop</span>
-                  : <>/ commands · Shift+Enter newline</>}
-              </span>
-            </div>
+            </ComposerShell>
+            <p className="mt-2 hidden text-center text-[12px] text-fg-4 sm:block">
+              {chatMode === "search" && <span className="font-medium text-fg-3">Web search is on · </span>}
+              {chatMode === "research" && <span className="font-medium text-fg-3">Deep research is on · </span>}
+              {streaming
+                ? <>Press <Kbd>Esc</Kbd> to stop the agent</>
+                : <>Enter to send · Shift + Enter for a new line · Type / for commands</>}
+            </p>
           </div>
         </div>
       </div>
-    </div>
 
-    {/* Right agent status panel */}
-    {showAgentPanel && (
-      <aside className="w-[280px] shrink-0 hidden lg:flex flex-col overflow-hidden" style={{ borderLeft: "1px solid var(--border)", background: "var(--surface)" }}>
-        <div className="flex items-center justify-between px-2 py-2 shrink-0" style={{ borderBottom: "1px solid var(--border)" }}>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setPanelTab("agents")}
-              className="flex items-center gap-1.5 px-2 py-1 rounded text-[12px] font-medium transition-colors"
-              style={panelTab === "agents" ? { color: "#a855f7", background: "rgba(168,85,247,0.12)" } : { color: "var(--fg-muted)" }}
-            >
-              <span className="material-symbols-outlined text-[15px]">dns</span>Agents
-              <span className="text-[9px] font-bold px-1 rounded-full" style={{ background: "var(--bg-emphasis)", color: "var(--fg-muted)" }}>{agentsList.length}</span>
-            </button>
-            <button
-              onClick={() => { setPanelTab("files"); if (!filesAgent) { const a = selectedAgent || agentsList.find((x) => x.status === "online"); if (a) openFilesFor(a); } }}
-              className="flex items-center gap-1.5 px-2 py-1 rounded text-[12px] font-medium transition-colors"
-              style={panelTab === "files" ? { color: "#a855f7", background: "rgba(168,85,247,0.12)" } : { color: "var(--fg-muted)" }}
-            >
-              <span className="material-symbols-outlined text-[15px]">folder</span>Files
-            </button>
-          </div>
-          <button onClick={() => setShowAgentPanel(false)} className="hover:opacity-70" style={{ color: "var(--fg-muted)" }}>
-            <span className="material-symbols-outlined text-[16px]">close</span>
-          </button>
+      {/* Right panel: agents + workspace files (desktop column) */}
+      {showAgentPanel && (
+        <aside aria-label="Agents and files" className="hidden w-[300px] shrink-0 flex-col overflow-hidden border-l border-line bg-panel lg:flex">
+          {renderPanel(() => setShowAgentPanel(false))}
+        </aside>
+      )}
+
+      {/* Same panel as a sheet below the lg breakpoint */}
+      {mobilePanel && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Agents and files">
+          <div className="animate-overlay-in absolute inset-0 bg-[var(--overlay)]" onClick={() => setMobilePanel(false)} aria-hidden />
+          <aside className="animate-slide-in-right absolute inset-y-0 right-0 flex w-[min(340px,92vw)] flex-col overflow-hidden border-l border-line bg-panel shadow-lg">
+            {renderPanel(() => setMobilePanel(false))}
+          </aside>
         </div>
-
-        {panelTab === "files" && (
-          <div className="flex-1 flex flex-col overflow-hidden">
-            {/* sub-tabs: Tree | Changes + refresh */}
-            <div className="flex items-center gap-1 px-2 py-1.5 shrink-0" style={{ borderBottom: "1px solid var(--border)" }}>
-              <button
-                onClick={() => setFilesSubTab("tree")}
-                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors"
-                style={filesSubTab === "tree" ? { color: "var(--fg)", background: "var(--bg-emphasis)" } : { color: "var(--fg-muted)" }}
-              >
-                <span className="material-symbols-outlined text-[13px]">account_tree</span>Tree
-              </button>
-              <button
-                onClick={() => { setFilesSubTab("changes"); setChDiff(null); if (chState === "idle") loadChanges(); }}
-                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors"
-                style={filesSubTab === "changes" ? { color: "var(--fg)", background: "var(--bg-emphasis)" } : { color: "var(--fg-muted)" }}
-              >
-                <span className="material-symbols-outlined text-[13px]">difference</span>Changes
-                {chFiles.length > 0 && <span className="text-[9px] font-bold px-1 rounded-full" style={{ background: "var(--accent)", color: "#fff" }}>{chFiles.length}</span>}
-              </button>
-              {filesAgent && (
-                <button onClick={() => (filesSubTab === "changes" ? loadChanges() : refreshTree())} title="Refresh" className="ml-auto shrink-0 hover:opacity-70" style={{ color: "var(--fg-muted)" }}>
-                  <span className={`material-symbols-outlined text-[15px] ${fLoading || chLoading ? "animate-spin" : ""}`}>refresh</span>
-                </button>
-              )}
-            </div>
-
-            {/* ── Changes sub-tab ── */}
-            {filesSubTab === "changes" && (
-              <div className="flex-1 overflow-auto">
-                {!filesAgent ? (
-                  <div className="text-center py-8 px-3 text-[12px]" style={{ color: "var(--fg-muted)" }}>Pick an online agent.</div>
-                ) : chDiff ? (
-                  <div className="flex flex-col h-full">
-                    <div className="flex items-center gap-2 px-2 py-1.5 shrink-0" style={{ borderBottom: "1px solid var(--border)" }}>
-                      <button onClick={() => setChDiff(null)} className="hover:opacity-70" style={{ color: "var(--fg-muted)" }}>
-                        <span className="material-symbols-outlined text-[15px]">arrow_back</span>
-                      </button>
-                      <span className="text-[12px] font-[family-name:var(--font-mono)] truncate flex-1" style={{ color: "var(--fg)" }}>{chDiff.path}</span>
-                    </div>
-                    <div className="p-2 font-[family-name:var(--font-mono)] text-[11px] leading-[16px]"><DiffView diff={chDiff.lines} /></div>
-                  </div>
-                ) : chLoading && chState === "idle" ? (
-                  <div className="flex items-center justify-center py-8 text-[12px]" style={{ color: "var(--fg-muted)" }}>Loading…</div>
-                ) : chState === "nogit" ? (
-                  <div className="text-center py-8 px-4">
-                    <span className="material-symbols-outlined text-[28px] mb-2" style={{ color: "var(--fg-muted)" }}>hide_source</span>
-                    <p className="text-[12px]" style={{ color: "var(--fg-muted)" }}>Not a git repository — no changes to track.</p>
-                  </div>
-                ) : chState === "clean" ? (
-                  <div className="text-center py-8 px-4">
-                    <span className="material-symbols-outlined text-[28px] mb-2" style={{ color: "var(--success)" }}>check_circle</span>
-                    <p className="text-[12px]" style={{ color: "var(--fg-muted)" }}>Working tree clean.</p>
-                  </div>
-                ) : (
-                  <div className="py-1">
-                    {chFiles.map((f) => {
-                      const sc = f.status === "added" || f.status === "untracked" ? "var(--success)" : f.status === "deleted" ? "var(--error)" : f.status === "renamed" ? "#a855f7" : "var(--syn-fn)";
-                      const letter = (f.status[0] || "m").toUpperCase();
-                      return (
-                        <button key={f.path} onClick={() => viewChange(f)} className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-white/5">
-                          <span className="font-[family-name:var(--font-mono)] text-[11px] font-bold w-3 shrink-0" style={{ color: sc }} title={f.status}>{letter}</span>
-                          <span className="truncate flex-1" style={{ color: "var(--fg-secondary)" }}>{f.path}</span>
-                          <span className="font-[family-name:var(--font-mono)] text-[10px] flex items-center gap-1 shrink-0">
-                            {f.added ? <span style={{ color: "var(--success)" }}>+{f.added}</span> : null}
-                            {f.removed ? <span style={{ color: "var(--error)" }}>-{f.removed}</span> : null}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── Tree sub-tab: file viewer OR tree ── */}
-            {filesSubTab === "tree" && (
-            <div className="flex-1 overflow-auto">
-              {fView ? (
-                <div className="flex flex-col h-full">
-                  <div className="flex items-center gap-2 px-2 py-1.5 shrink-0" style={{ borderBottom: "1px solid var(--border)" }}>
-                    <button onClick={() => setFView(null)} className="hover:opacity-70" style={{ color: "var(--fg-muted)" }}>
-                      <span className="material-symbols-outlined text-[15px]">arrow_back</span>
-                    </button>
-                    <span className="text-[12px] font-[family-name:var(--font-mono)] truncate flex-1" style={{ color: "var(--fg)" }}>{fView.name}</span>
-                  </div>
-                  <pre className="flex-1 overflow-auto p-2 text-[11px] leading-[16px] font-[family-name:var(--font-mono)] whitespace-pre" style={{ background: "var(--code-bg)", color: "var(--code-fg)" }}>{fView.content}</pre>
-                </div>
-              ) : !filesAgent ? (
-                <div className="text-center py-8 px-3">
-                  <span className="material-symbols-outlined text-[32px] mb-2" style={{ color: "var(--fg-muted)" }}>folder_off</span>
-                  <p className="text-[12px]" style={{ color: "var(--fg-muted)" }}>Pick an online agent to browse its files.</p>
-                </div>
-              ) : fLoading && !fTree[""] ? (
-                <div className="flex items-center justify-center py-8 text-[12px]" style={{ color: "var(--fg-muted)" }}>Loading…</div>
-              ) : (fTree[""]?.length ?? 0) === 0 ? (
-                <div className="text-center py-8 text-[12px]" style={{ color: "var(--fg-muted)" }}>Empty workspace</div>
-              ) : (
-                <div className="py-1">{renderTree("", 0)}</div>
-              )}
-            </div>
-            )}
-          </div>
-        )}
-
-        {panelTab === "agents" && (
-        <div className="flex-1 overflow-y-auto p-2 space-y-2">
-          {agentsList.length === 0 && (
-            <div className="text-center py-8 px-3">
-              <span className="material-symbols-outlined text-[32px] mb-2" style={{ color: "var(--fg-muted)" }}>computer</span>
-              <p className="text-[12px]" style={{ color: "var(--fg-muted)" }}>No agents connected</p>
-              <Link href="/chat/agents" className="text-[11px] mt-2 inline-block" style={{ color: "var(--accent)" }}>Install an agent →</Link>
-            </div>
-          )}
-          {agentsList.map((agent) => {
-            const isSel = selectedAgent?.id === agent.id;
-            const dotColor = agent.status === "online" ? "var(--success)" : agent.status === "pending" ? "#eab308" : "var(--fg-muted)";
-            return (
-              <div key={agent.id} className="rounded-lg p-2.5 transition-colors" style={{ background: isSel ? "rgba(168,85,247,0.08)" : "var(--bg-muted)", border: `1px solid ${isSel ? "#a855f7" : "var(--border)"}` }}>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dotColor }} />
-                  <span className="material-symbols-outlined text-[14px] shrink-0" style={{ color: "var(--fg-muted)" }}>{agentOsIcon(agent.os)}</span>
-                  <span className="text-[13px] font-semibold truncate flex-1">{agent.name || agent.hostname || "Agent"}</span>
-                  {isSel && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "#a855f7", color: "#fff" }}>ACTIVE</span>}
-                </div>
-                <div className="text-[10px] font-[family-name:var(--font-mono)] space-y-0.5 mb-2" style={{ color: "var(--fg-muted)" }}>
-                  <div className="truncate">{agent.os || "Unknown"} · {agent.workspace || "~"}</div>
-                  <div>
-                    {agent.tools && agent.tools.length > 0 && <span>{agent.tools.length} tools · </span>}
-                    <span style={{ textTransform: "capitalize", color: dotColor }}>{agent.status}</span>
-                    {agent.status !== "pending" && <span> · {agentRelTime(agent.last_seen)}</span>}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1">
-                  {agent.status === "pending" ? (
-                    <button
-                      onClick={async () => { try { await agentsApi.approve(agent.id); loadAgents(); toast("Agent approved", "success"); } catch { toast("Approve failed", "error"); } }}
-                      className="flex-1 flex items-center justify-center gap-1 text-[11px] py-1 rounded transition-colors t-btn"
-                    >
-                      <span className="material-symbols-outlined text-[13px]">check</span> Approve
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => setSelectedAgent(isSel ? null : agent)}
-                      disabled={agent.status !== "online"}
-                      className="flex-1 flex items-center justify-center gap-1 text-[11px] py-1 rounded transition-colors hover:bg-white/5 disabled:opacity-40"
-                      style={{ border: "1px solid var(--border)", color: isSel ? "#a855f7" : "var(--fg-secondary)" }}
-                    >
-                      <span className="material-symbols-outlined text-[13px]">{isSel ? "check_circle" : "bolt"}</span>
-                      {isSel ? "Active" : "Use"}
-                    </button>
-                  )}
-                  <button onClick={() => openFilesFor(agent)} disabled={agent.status !== "online"} title="Browse files" className="flex items-center justify-center w-7 h-7 rounded transition-colors hover:bg-white/5 disabled:opacity-40" style={{ border: "1px solid var(--border)", color: "var(--fg-muted)" }}>
-                    <span className="material-symbols-outlined text-[13px]">folder</span>
-                  </button>
-                  <Link href="/chat/agents" title="Terminal" className="flex items-center justify-center w-7 h-7 rounded transition-colors hover:bg-white/5" style={{ border: "1px solid var(--border)", color: "var(--fg-muted)" }}>
-                    <span className="material-symbols-outlined text-[13px]">terminal</span>
-                  </Link>
-                  <button onClick={() => disconnectAgent(agent.id)} title="Disconnect" className="flex items-center justify-center w-7 h-7 rounded transition-colors hover:bg-white/5" style={{ border: "1px solid var(--border)", color: "var(--error)" }}>
-                    <span className="material-symbols-outlined text-[13px]">link_off</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        )}
-
-        <div className="px-3 py-2 shrink-0" style={{ borderTop: "1px solid var(--border)" }}>
-          <Link href="/chat/agents" className="flex items-center justify-center gap-1.5 text-[11px] py-1.5 rounded transition-colors hover:bg-white/5 w-full" style={{ color: "var(--fg-secondary)" }}>
-            <span className="material-symbols-outlined text-[14px]">settings</span>
-            Manage agents
-          </Link>
-        </div>
-      </aside>
-    )}
+      )}
     </div>
   );
 }

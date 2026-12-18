@@ -3,6 +3,15 @@
 import { useEffect, useState, useCallback } from "react";
 import { skills } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { Icon, type IconName } from "@/components/icon";
+import { cx } from "@/lib/cx";
+import { copyToClipboard } from "@/lib/clipboard";
+import { Button } from "@/components/ui/button";
+import { Field, Input, Select, Textarea } from "@/components/ui/field";
+import { Badge, Card, CardHeader, PageHeader } from "@/components/ui/surface";
+import { Dialog, Segmented } from "@/components/ui/overlay";
+import { EmptyState, Skeleton } from "@/components/ui/feedback";
+import { serverDate } from "@/lib/time";
 
 type Skill = {
   id: string;
@@ -17,43 +26,28 @@ type Skill = {
 const CATEGORIES = ["general", "coding", "writing", "analysis", "research"] as const;
 type Category = (typeof CATEGORIES)[number];
 
-const CATEGORY_COLORS: Record<Category, { bg: string; text: string; border: string }> = {
-  general: { bg: "rgba(99,102,241,0.12)", text: "#a5b4fc", border: "rgba(99,102,241,0.25)" },
-  coding: { bg: "rgba(34,197,94,0.12)", text: "#86efac", border: "rgba(34,197,94,0.25)" },
-  writing: { bg: "rgba(168,85,247,0.12)", text: "#d8b4fe", border: "rgba(168,85,247,0.25)" },
-  analysis: { bg: "rgba(245,158,11,0.12)", text: "#fcd34d", border: "rgba(245,158,11,0.25)" },
-  research: { bg: "rgba(6,182,212,0.12)", text: "#67e8f9", border: "rgba(6,182,212,0.25)" },
-};
-
-const CATEGORY_ICONS: Record<Category, string> = {
+const CATEGORY_ICONS: Record<Category, IconName> = {
   general: "auto_awesome",
   coding: "code",
   writing: "edit_note",
-  analysis: "analytics",
+  analysis: "bar_chart",
   research: "science",
 };
 
-function Spinner({ size = "h-3.5 w-3.5" }: { size?: string }) {
-  return (
-    <svg className={`animate-spin ${size}`} viewBox="0 0 24 24">
-      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-    </svg>
-  );
+function categoryOf(category: string): Category {
+  return CATEGORIES.includes(category as Category) ? (category as Category) : "general";
+}
+
+function capitalize(s: string) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function CategoryBadge({ category }: { category: string }) {
-  const cat = CATEGORIES.includes(category as Category) ? (category as Category) : "general";
-  const colors = CATEGORY_COLORS[cat];
-  const icon = CATEGORY_ICONS[cat];
+  const cat = categoryOf(category);
   return (
-    <span
-      className="inline-flex items-center gap-1 font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase px-2 py-0.5 rounded border"
-      style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}
-    >
-      <span className="material-symbols-outlined text-[12px]">{icon}</span>
-      {cat}
-    </span>
+    <Badge tone="neutral" icon={CATEGORY_ICONS[cat]}>
+      {capitalize(cat)}
+    </Badge>
   );
 }
 
@@ -66,6 +60,8 @@ export default function SkillsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Skill | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Form state
   const [formName, setFormName] = useState("");
@@ -94,6 +90,11 @@ export default function SkillsPage() {
     setFormCategory("general");
     setEditing(null);
     setShowForm(false);
+  }
+
+  function openCreate() {
+    resetForm();
+    setShowForm(true);
   }
 
   function openEdit(skill: Skill) {
@@ -135,15 +136,19 @@ export default function SkillsPage() {
     }
   }
 
+  // Confirmation now happens in the delete dialog (replaces window.confirm).
   async function handleDelete(id: string) {
-    if (!confirm("Delete this skill? This cannot be undone.")) return;
+    setDeleting(true);
     try {
       await skills.delete(id);
       toast("Skill deleted", "success");
       if (expandedId === id) setExpandedId(null);
+      setDeleteTarget(null);
       loadSkills();
     } catch {
       toast("Failed to delete skill", "error");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -156,398 +161,356 @@ export default function SkillsPage() {
     return matchesSearch && matchesCategory;
   });
 
+  const isFiltered = !!searchQuery || filterCategory !== "all";
+
   return (
-    <div className="max-w-[1280px] mx-auto w-full flex flex-col gap-4">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-[30px] leading-[36px] tracking-[-0.02em] font-semibold">Skills</h2>
-          <p className="text-[14px] leading-[20px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-            Manage reusable prompt templates for common tasks.
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            resetForm();
-            setShowForm(true);
-          }}
-          className="t-btn text-[14px] leading-[20px] font-medium px-4 py-2 rounded flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
-        >
-          <span className="material-symbols-outlined text-[18px]">add</span>
-          Create Skill
-        </button>
-      </div>
+    <>
+      <PageHeader
+        title="Skills"
+        description="Reusable prompt templates for the tasks you repeat."
+        actions={
+          <Button variant="primary" icon="add" onClick={openCreate}>
+            New skill
+          </Button>
+        }
+      />
 
-      {/* Create / Edit Form */}
-      {showForm && (
-        <form onSubmit={handleSubmit} className="t-card rounded-lg p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[14px] leading-[20px] font-semibold">
-              {editing ? "Edit Skill" : "Create New Skill"}
-            </h3>
-            <button
-              type="button"
-              onClick={resetForm}
-              className="hover:opacity-80 transition"
-              style={{ color: "var(--fg-secondary)" }}
-            >
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
+      <div className="flex flex-col gap-6">
+        {/* Search and filter */}
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="hidden min-w-0 overflow-x-auto sm:block">
+            <Segmented
+              ariaLabel="Filter by category"
+              value={filterCategory}
+              onChange={setFilterCategory}
+              items={[
+                { value: "all", label: "All" },
+                ...CATEGORIES.map((c) => ({ value: c, label: capitalize(c) })),
+              ]}
+            />
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase block mb-1"
-                style={{ color: "var(--fg-secondary)" }}
+          <div className="flex w-full items-center gap-2 md:w-auto">
+            <div className="w-[150px] shrink-0 sm:hidden">
+              <Select
+                aria-label="Filter by category"
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
               >
-                Name
-              </label>
-              <input
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                className="t-input w-full rounded px-3 py-2 text-[14px]"
-                placeholder="e.g. Code Review"
-                required
-                autoFocus
-              />
-            </div>
-            <div>
-              <label
-                className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase block mb-1"
-                style={{ color: "var(--fg-secondary)" }}
-              >
-                Category
-              </label>
-              <select
-                value={formCategory}
-                onChange={(e) => setFormCategory(e.target.value)}
-                className="t-input w-full rounded px-3 py-2 text-[14px] font-[family-name:var(--font-mono)]"
-              >
+                <option value="all">All categories</option>
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
-                    {c.charAt(0).toUpperCase() + c.slice(1)}
+                    {capitalize(c)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
-          </div>
-
-          <div>
-            <label
-              className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase block mb-1"
-              style={{ color: "var(--fg-secondary)" }}
-            >
-              Description
-            </label>
-            <input
-              value={formDescription}
-              onChange={(e) => setFormDescription(e.target.value)}
-              className="t-input w-full rounded px-3 py-2 text-[14px]"
-              placeholder="Brief description of what this skill does"
-              required
-            />
-          </div>
-
-          <div>
-            <label
-              className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase block mb-1"
-              style={{ color: "var(--fg-secondary)" }}
-            >
-              Prompt Template
-            </label>
-            <textarea
-              value={formContent}
-              onChange={(e) => setFormContent(e.target.value)}
-              rows={6}
-              className="t-input w-full rounded px-3 py-2 text-[13px] leading-[20px] resize-y font-[family-name:var(--font-mono)]"
-              placeholder={`e.g. Review the following code for bugs, performance issues, and best practices:\n\n{code}`}
-              required
-            />
-            <p className="text-[11px] mt-1" style={{ color: "var(--fg-muted)" }}>
-              Use {"{variable}"} placeholders for dynamic content.
-            </p>
-          </div>
-
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="t-btn text-[14px] font-medium px-4 py-2 rounded flex items-center gap-2 disabled:opacity-50"
-            >
-              {saving && <Spinner />}
-              {saving ? "Saving..." : editing ? "Update Skill" : "Create Skill"}
-            </button>
-            <button
-              type="button"
-              onClick={resetForm}
-              className="t-btn-ghost text-[14px] px-4 py-2 rounded transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Search and Filter Bar */}
-      <div className="t-card rounded-xl overflow-hidden">
-        <div
-          className="px-4 py-2 border-b flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2"
-          style={{ borderColor: "var(--border)", background: "var(--bg-muted)" }}
-        >
-          <h3 className="text-[12px] leading-[18px] font-semibold">
-            {filtered.length} {filtered.length === 1 ? "Skill" : "Skills"}
-          </h3>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            {/* Category filter */}
-            <div className="flex border rounded p-0.5 shrink-0" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-              <button
-                onClick={() => setFilterCategory("all")}
-                className="px-2 py-1 rounded text-[10px] tracking-[0.05em] font-bold uppercase font-[family-name:var(--font-mono)] transition"
-                style={
-                  filterCategory === "all"
-                    ? { background: "var(--bg-emphasis)", color: "var(--fg)" }
-                    : { color: "var(--fg-muted)" }
-                }
-              >
-                All
-              </button>
-              {CATEGORIES.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setFilterCategory(c)}
-                  className="px-2 py-1 rounded text-[10px] tracking-[0.05em] font-bold uppercase font-[family-name:var(--font-mono)] transition hidden sm:block"
-                  style={
-                    filterCategory === c
-                      ? { background: "var(--bg-emphasis)", color: "var(--fg)" }
-                      : { color: "var(--fg-muted)" }
-                  }
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-            {/* Mobile category select */}
-            <select
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value)}
-              className="t-input rounded text-[12px] px-2 py-1 font-[family-name:var(--font-mono)] sm:hidden"
-            >
-              <option value="all">All Categories</option>
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {c.charAt(0).toUpperCase() + c.slice(1)}
-                </option>
-              ))}
-            </select>
-            {/* Search */}
-            <div className="relative flex-1 sm:flex-none">
-              <span
-                className="material-symbols-outlined absolute left-2 top-1/2 -translate-y-1/2 text-[16px]"
-                style={{ color: "var(--fg-secondary)" }}
-              >
-                search
-              </span>
-              <input
+            <div className="min-w-0 flex-1 md:w-[240px] md:flex-none">
+              <Input
+                icon="search"
+                type="text"
+                aria-label="Search skills"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="t-input rounded text-[12px] pl-8 pr-2 py-1 w-full sm:w-[200px] font-[family-name:var(--font-mono)]"
-                placeholder="Search skills..."
-                type="text"
+                placeholder="Search skills"
               />
             </div>
           </div>
         </div>
 
-        {/* Skills Grid */}
-        <div className="p-4">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center py-16" style={{ color: "var(--fg-muted)" }}>
-              <Spinner size="h-5 w-5" />
-              <p className="text-[14px] mt-3">Loading skills...</p>
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16" style={{ color: "var(--fg-muted)" }}>
-              <span className="material-symbols-outlined text-[48px] mb-3">auto_awesome</span>
-              <p className="text-[14px]">
-                {searchQuery || filterCategory !== "all"
-                  ? "No skills match your filters."
-                  : "No skills yet. Create one to get started."}
-              </p>
-              {!searchQuery && filterCategory === "all" && (
-                <button
-                  onClick={() => {
-                    resetForm();
-                    setShowForm(true);
-                  }}
-                  className="t-btn-ghost text-[12px] px-3 py-1.5 rounded transition-colors mt-3 flex items-center gap-1.5"
-                >
-                  <span className="material-symbols-outlined text-[14px]">add</span>
-                  Create your first skill
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-              {filtered.map((skill) => {
-                const isExpanded = expandedId === skill.id;
-                return (
-                  <div
-                    key={skill.id}
-                    className={`border rounded-lg overflow-hidden transition-all ${
-                      isExpanded ? "md:col-span-2 xl:col-span-3" : ""
-                    }`}
-                    style={{ background: "var(--surface)", borderColor: "var(--border)" }}
-                  >
-                    {/* Card Header */}
-                    <div
-                      className="px-4 py-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
-                      onClick={() => setExpandedId(isExpanded ? null : skill.id)}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <h4 className="text-[14px] leading-[20px] font-semibold truncate">{skill.name}</h4>
-                            <CategoryBadge category={skill.category || "general"} />
-                          </div>
-                          <p
-                            className="text-[12px] leading-[18px] line-clamp-2"
-                            style={{ color: "var(--fg-secondary)" }}
-                          >
-                            {skill.description}
-                          </p>
-                        </div>
-                        <span
-                          className={`material-symbols-outlined text-[18px] shrink-0 mt-0.5 transition-transform ${
-                            isExpanded ? "rotate-180" : ""
-                          }`}
-                          style={{ color: "var(--fg-muted)" }}
-                        >
-                          expand_more
-                        </span>
-                      </div>
+        {!loading && (
+          <p className="-mb-2 text-[13px] text-fg-3" aria-live="polite">
+            {filtered.length} {filtered.length === 1 ? "skill" : "skills"}
+            {isFiltered && " match your filters"}
+          </p>
+        )}
 
-                      {/* Meta row */}
-                      <div className="flex items-center gap-3 mt-2">
+        {/* Skills grid */}
+        {loading ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading skills">
+            {[0, 1, 2, 3].map((i) => (
+              <Card key={i}>
+                <div className="flex items-start gap-3">
+                  <Skeleton className="h-9 w-9 rounded-xl" />
+                  <div className="flex-1 space-y-2.5">
+                    <Skeleton className="h-4 w-1/2 rounded-md" />
+                    <Skeleton className="h-3.5 w-full rounded-md" />
+                    <Skeleton className="h-3.5 w-2/3 rounded-md" />
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <Card padded={false}>
+            <EmptyState
+              icon={isFiltered ? "search" : "auto_awesome"}
+              title={isFiltered ? "No skills match your filters" : "No skills yet"}
+              description={
+                isFiltered
+                  ? "Try a different search term or category."
+                  : "Save a prompt you use often, then reuse it in any chat."
+              }
+              action={
+                isFiltered ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon="close"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setFilterCategory("all");
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                ) : (
+                  <Button variant="primary" size="sm" icon="add" onClick={openCreate}>
+                    Create your first skill
+                  </Button>
+                )
+              }
+            />
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {filtered.map((skill) => {
+              const isExpanded = expandedId === skill.id;
+              const cat = categoryOf(skill.category || "general");
+              return (
+                <Card
+                  key={skill.id}
+                  padded={false}
+                  className={cx(
+                    "overflow-hidden transition-shadow duration-150",
+                    isExpanded ? "md:col-span-2 shadow-sm" : "hover:shadow-sm",
+                  )}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => setExpandedId(isExpanded ? null : skill.id)}
+                    className="flex w-full items-start gap-3 px-5 py-4 text-left transition-colors hover:bg-surface-2"
+                  >
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-fg-2">
+                      <Icon name={CATEGORY_ICONS[cat]} size={17} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 truncate text-[15px] font-semibold text-fg">{skill.name}</span>
+                        <CategoryBadge category={skill.category || "general"} />
+                      </span>
+                      <span className="mt-1 line-clamp-2 block text-[13.5px] leading-relaxed text-fg-3">
+                        {skill.description}
+                      </span>
+                      <span className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-fg-3">
                         {skill.usage_count !== undefined && (
-                          <span
-                            className="flex items-center gap-1 text-[11px] font-[family-name:var(--font-mono)]"
-                            style={{ color: "var(--fg-muted)" }}
-                          >
-                            <span className="material-symbols-outlined text-[12px]">bar_chart</span>
+                          <span className="inline-flex items-center gap-1 tabular">
+                            <Icon name="bar_chart" size={13} />
                             {skill.usage_count} uses
                           </span>
                         )}
-                        <span
-                          className="text-[11px] font-[family-name:var(--font-mono)]"
-                          style={{ color: "var(--fg-muted)" }}
-                        >
-                          {new Date(skill.created_at).toLocaleDateString("en-US", {
+                        <span className="inline-flex items-center gap-1">
+                          <Icon name="schedule" size={13} />
+                          {serverDate(skill.created_at).toLocaleDateString("en-US", {
                             month: "short",
                             day: "2-digit",
                             year: "numeric",
                           })}
                         </span>
+                      </span>
+                    </span>
+                    <Icon
+                      name="expand_more"
+                      size={18}
+                      className={cx("mt-1 text-fg-3 transition-transform duration-200", isExpanded && "rotate-180")}
+                    />
+                  </button>
+
+                  {isExpanded && (
+                    <div className="space-y-4 border-t border-line px-5 py-4">
+                      <div>
+                        <p className="mb-2 text-[13px] font-medium text-fg-2">Prompt template</p>
+                        <pre className="max-h-[360px] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-surface-2 p-4 text-[13.5px] leading-relaxed text-fg-2">
+                          {skill.content}
+                        </pre>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="content_copy"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            // Fallback-capable helper: navigator.clipboard is missing on plain-HTTP origins.
+                            const ok = await copyToClipboard(skill.content);
+                            toast(ok ? "Copied to clipboard" : "Couldn't copy. Select the text and copy it manually.", ok ? "success" : "error");
+                          }}
+                        >
+                          Copy
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="edit"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEdit(skill);
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger-ghost"
+                          icon="delete"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget(skill);
+                          }}
+                        >
+                          Delete
+                        </Button>
                       </div>
                     </div>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        )}
 
-                    {/* Expanded Content */}
-                    {isExpanded && (
-                      <div className="border-t px-4 py-3 space-y-3" style={{ borderColor: "var(--border)" }}>
-                        <div>
-                          <div
-                            className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase mb-1.5"
-                            style={{ color: "var(--fg-secondary)" }}
-                          >
-                            Prompt Template
-                          </div>
-                          <pre
-                            className="border rounded p-3 text-[13px] leading-[20px] whitespace-pre-wrap overflow-x-auto font-[family-name:var(--font-mono)]"
-                            style={{
-                              background: "var(--code-bg)",
-                              borderColor: "var(--border)",
-                              color: "var(--fg-secondary)",
-                            }}
-                          >
-                            {skill.content}
-                          </pre>
-                        </div>
-
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigator.clipboard.writeText(skill.content);
-                              toast("Copied to clipboard", "success");
-                            }}
-                            className="t-btn-ghost text-[12px] px-3 py-1.5 rounded transition-colors flex items-center gap-1.5"
-                          >
-                            <span className="material-symbols-outlined text-[14px]">content_copy</span>
-                            Copy
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEdit(skill);
-                            }}
-                            className="t-btn-ghost text-[12px] px-3 py-1.5 rounded transition-colors flex items-center gap-1.5"
-                          >
-                            <span className="material-symbols-outlined text-[14px]">edit</span>
-                            Edit
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDelete(skill.id);
-                            }}
-                            className="text-[12px] px-3 py-1.5 rounded transition-colors flex items-center gap-1.5 hover:bg-[#ffb4ab]/10"
-                            style={{ color: "var(--fg-secondary)" }}
-                          >
-                            <span className="material-symbols-outlined text-[14px]">delete</span>
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        {/* Info */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader
+              icon="lightbulb"
+              title="Skill ideas"
+              description={
+                <>
+                  Make skills for recurring work: code reviews, summaries, data analysis, email drafts or translation.
+                  Use {"{placeholders}"} for the parts that change.
+                </>
+              }
+            />
+          </Card>
+          <Card>
+            <CardHeader
+              icon="integration_instructions"
+              title="API access"
+              description="Skills are available through the REST API. Reference one by ID in a chat completion to apply its template from code."
+            />
+          </Card>
         </div>
       </div>
 
-      {/* Bottom info cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="t-card rounded-lg p-4">
-          <div className="flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] mt-0.5" style={{ color: "var(--accent)" }}>
-              lightbulb
-            </span>
-            <div>
-              <h3 className="text-[14px] leading-[20px] font-semibold">Skill Ideas</h3>
-              <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-                Create skills for recurring tasks: code reviews, summarization, data analysis, email drafting, or
-                translation. Use {"{placeholders}"} for dynamic input.
-              </p>
-            </div>
+      {/* Create / edit */}
+      <Dialog
+        open={showForm}
+        onClose={resetForm}
+        dismissible={!saving}
+        size="lg"
+        icon={editing ? "edit" : "auto_awesome"}
+        title={editing ? "Edit skill" : "New skill"}
+        description="A named prompt you can reuse in any conversation."
+        footer={
+          <>
+            <Button variant="ghost" onClick={resetForm} disabled={saving}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" form="skill-form" loading={saving}>
+              {saving ? "Saving…" : editing ? "Save changes" : "Create skill"}
+            </Button>
+          </>
+        }
+      >
+        <form id="skill-form" onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Name" required>
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  placeholder="e.g. Code review"
+                  required
+                  autoFocus
+                  data-autofocus
+                />
+              )}
+            </Field>
+            <Field label="Category">
+              {({ id }) => (
+                <Select id={id} value={formCategory} onChange={(e) => setFormCategory(e.target.value)}>
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {capitalize(c)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
           </div>
-        </div>
-        <div className="t-card rounded-lg p-4">
-          <div className="flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] mt-0.5" style={{ color: "var(--accent)" }}>
-              integration_instructions
-            </span>
-            <div>
-              <h3 className="text-[14px] leading-[20px] font-semibold">API Access</h3>
-              <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>
-                Skills are available via the REST API. Reference them by ID in your chat completions to apply prompt
-                templates programmatically.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+
+          <Field label="Description" required>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={formDescription}
+                onChange={(e) => setFormDescription(e.target.value)}
+                placeholder="What this skill does, in one line"
+                required
+              />
+            )}
+          </Field>
+
+          <Field label="Prompt template" required hint={<>Use {"{variable}"} placeholders for content that changes.</>}>
+            {({ id, describedBy }) => (
+              <Textarea
+                id={id}
+                aria-describedby={describedBy}
+                value={formContent}
+                onChange={(e) => setFormContent(e.target.value)}
+                rows={8}
+                className="resize-y"
+                placeholder={`e.g. Review the following code for bugs, performance issues, and best practices:\n\n{code}`}
+                required
+              />
+            )}
+          </Field>
+        </form>
+      </Dialog>
+
+      {/* Delete confirmation */}
+      <Dialog
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        dismissible={!deleting}
+        size="sm"
+        tone="danger"
+        icon="delete"
+        title="Delete this skill?"
+        description={
+          <>
+            <span className="font-medium text-fg">{deleteTarget?.name}</span> will be removed. This cannot be undone.
+          </>
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon="delete"
+              loading={deleting}
+              onClick={() => deleteTarget && handleDelete(deleteTarget.id)}
+            >
+              Delete skill
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }

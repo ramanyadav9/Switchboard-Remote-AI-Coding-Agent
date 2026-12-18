@@ -39,6 +39,7 @@ services:
       - SENSEVOICE_BASE_URL=http://${GPU_SERVER_HOST:-host.docker.internal}:${SENSEVOICE_PORT:-8006}
       - VLLM_API_KEY=${VLLM_API_KEY:-vaani-local-key}
       - DEFAULT_MODEL=${DEFAULT_MODEL:-Qwen3-14B}
+      - MAX_MODEL_LEN=${MAX_MODEL_LEN:-32768}
       - SEARXNG_URL=http://searxng:8080
       - CORS_ORIGINS=["*"]
     depends_on:

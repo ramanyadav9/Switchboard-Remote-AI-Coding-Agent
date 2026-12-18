@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { keys, models as modelsApi } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { copyToClipboard } from "@/lib/clipboard";
+import { Icon } from "@/components/icon";
+import { cx } from "@/lib/cx";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { Field, Input, Select } from "@/components/ui/field";
+import { Badge, Card, CardHeader, PageHeader } from "@/components/ui/surface";
+import { Dialog, Segmented } from "@/components/ui/overlay";
+import { EmptyState, Notice, Skeleton } from "@/components/ui/feedback";
+import { CodeBlock } from "@/components/code-block";
+import { serverDate } from "@/lib/time";
 
 type SnippetMode = "chat" | "stt" | "realtime";
 type SnippetLang = "curl" | "python" | "node";
@@ -11,7 +20,6 @@ type SnippetLang = "curl" | "python" | "node";
 function CodeSnippets({ apiKey }: { apiKey: string }) {
   const [mode, setMode] = useState<SnippetMode>("chat");
   const [lang, setLang] = useState<SnippetLang>("curl");
-  const [copied, setCopied] = useState(false);
   const [modelName, setModelName] = useState("your-model");
 
   useEffect(() => {
@@ -163,54 +171,60 @@ ws.on("message", (data) => {
 
   const code = snippets[mode][lang];
 
-  function copy() {
-    copyToClipboard(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
   return (
-    <div className="mt-3 border rounded overflow-hidden" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-      {/* Mode toggle */}
-      <div className="flex items-center gap-1 px-3 py-2 border-b" style={{ borderColor: "var(--border)" }}>
-        {(["chat", "stt", "realtime"] as SnippetMode[]).map((m) => (
-          <button
-            key={m}
-            onClick={() => setMode(m)}
-            className={`px-2.5 py-1 rounded text-[10px] tracking-[0.05em] font-bold uppercase font-[family-name:var(--font-mono)] transition ${
-              mode === m ? "bg-[#6366f1]/20 text-[#c0c1ff] border border-[#6366f1]/30" : ""
-            }`}
-            style={mode !== m ? { color: "var(--fg-muted)" } : undefined}
-          >
-            {m === "chat" ? "LLM Chat" : m === "stt" ? "Transcription" : "Real-time STT"}
-          </button>
-        ))}
+    <div className="mt-5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <Segmented
+          ariaLabel="Snippet type"
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          items={[
+            { value: "chat", label: "LLM chat" },
+            { value: "stt", label: "Transcription" },
+            { value: "realtime", label: "Real-time STT" },
+          ]}
+        />
+        <Segmented
+          ariaLabel="Language"
+          size="sm"
+          value={lang}
+          onChange={setLang}
+          items={[
+            { value: "curl", label: "cURL" },
+            { value: "python", label: "Python" },
+            { value: "node", label: "Node.js" },
+          ]}
+        />
       </div>
-      {/* Language toggle */}
-      <div className="flex items-center justify-between px-3 py-2 border-b" style={{ borderColor: "var(--border)" }}>
-        <div className="flex gap-1">
-          {(["curl", "python", "node"] as SnippetLang[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => setLang(t)}
-              className={`px-2 py-1 rounded text-[11px] font-[family-name:var(--font-mono)] transition`}
-              style={lang === t ? { background: "var(--bg-emphasis)" } : { color: "var(--fg-muted)" }}
-            >
-              {t === "curl" ? "cURL" : t === "python" ? "Python" : "Node.js"}
-            </button>
-          ))}
-        </div>
-        <button onClick={copy} className="text-[11px] hover:opacity-80 transition font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-muted)" }}>
-          {copied ? "Copied!" : "Copy"}
-        </button>
-      </div>
-      <pre className="p-4 text-[13px] leading-[20px] overflow-x-auto font-[family-name:var(--font-mono)]" style={{ color: "var(--fg-secondary)" }}>{code}</pre>
+      <CodeBlock code={code} lang={lang} maxHeight={320} className="mb-0 mt-3" />
+    </div>
+  );
+}
+
+type KeyRow = { id: string; name: string; key_prefix: string; models_allowed: string[]; status: string; created_at: string };
+
+function createdLabel(k: KeyRow) {
+  return `${k.status !== "active" ? "Revoked" : "Created"} ${serverDate(k.created_at).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}`;
+}
+
+function StatusBadge({ status }: { status: string }) {
+  return status === "active"
+    ? <Badge tone="success" dot>Active</Badge>
+    : <Badge tone="error" dot>Revoked</Badge>;
+}
+
+function ModelChips({ models }: { models: string[] }) {
+  if (!models.length) return <span className="text-[13px] text-fg-3">All models</span>;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {models.map((m) => <Badge key={m} tone="neutral">{m}</Badge>)}
     </div>
   );
 }
 
 export default function KeysPage() {
-  const [keyList, setKeyList] = useState<{ id: string; name: string; key_prefix: string; models_allowed: string[]; status: string; created_at: string }[]>([]);
+  const [keyList, setKeyList] = useState<KeyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -221,7 +235,14 @@ export default function KeysPage() {
   const [creating, setCreating] = useState(false);
   const [keyCopied, setKeyCopied] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string } | null>(null);
+  const [revoking, setRevoking] = useState(false);
   const { toast } = useToast();
+
+  // Stable handlers: Dialog re-runs its focus effect whenever onClose changes identity.
+  const closeCreate = useCallback(() => setShowCreate(false), []);
+  const closeCreated = useCallback(() => setCreatedKey(null), []);
+  const closeRevoke = useCallback(() => setRevokeTarget(null), []);
 
   function loadKeys() {
     keys.list().then(setKeyList).catch(() => {}).finally(() => setLoading(false));
@@ -249,14 +270,18 @@ export default function KeysPage() {
     }
   }
 
+  // Confirmation now happens in the revoke dialog (was window.confirm).
   async function handleRevoke(id: string) {
-    if (!confirm("Revoke this key? This cannot be undone.")) return;
+    setRevoking(true);
     try {
       await keys.revoke(id);
       toast("Key revoked", "success");
       loadKeys();
+      setRevokeTarget(null);
     } catch {
       toast("Failed to revoke key", "error");
+    } finally {
+      setRevoking(false);
     }
   }
 
@@ -270,234 +295,301 @@ export default function KeysPage() {
   const filteredKeys = searchQuery
     ? keyList.filter((k) => k.name.toLowerCase().includes(searchQuery.toLowerCase()))
     : keyList;
+  const activeCount = keyList.filter((k) => k.status === "active").length;
+
+  const revokeButton = (k: KeyRow) =>
+    k.status === "active" ? (
+      <Button variant="danger-ghost" size="sm" icon="link_off" onClick={() => setRevokeTarget({ id: k.id, name: k.name })}>
+        Revoke
+      </Button>
+    ) : (
+      <Button variant="ghost" size="sm" icon="delete" disabled title="Deleting revoked keys isn't available yet">
+        Delete
+      </Button>
+    );
 
   return (
-    <div className="max-w-[1280px] mx-auto w-full flex flex-col gap-4">
-      {/* Created-key banner */}
-      {createdKey && (
-        <div className="t-card rounded-lg px-4 py-4 sticky top-0 z-10 shadow-lg">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-start gap-3 flex-1 min-w-0">
-              <div className="mt-0.5 p-2 rounded-full shrink-0" style={{ color: "var(--accent)", background: "var(--accent-subtle)" }}>
-                <span className="material-symbols-outlined text-[20px]">info</span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <h3 className="text-[14px] leading-[20px] font-semibold">Save your new API key</h3>
-                <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>For security reasons, this key won&apos;t be shown again. Please copy it immediately.</p>
-                <div className="mt-2 flex items-center border rounded px-2 py-1.5" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-                  <code className="font-[family-name:var(--font-mono)] text-[13px] leading-[20px] truncate mr-3 flex-1" style={{ color: "var(--accent)" }}>{createdKey}</code>
-                  <button
-                    onClick={copyKey}
-                    className="hover:opacity-80 transition-colors shrink-0"
-                    title="Copy to clipboard"
-                    style={{ color: "var(--fg-secondary)" }}
-                  >
-                    <span className="material-symbols-outlined text-[16px]">content_copy</span>
-                  </button>
-                </div>
-                <CodeSnippets apiKey={createdKey} />
-              </div>
-            </div>
-            <button onClick={() => setCreatedKey(null)} className="hover:opacity-80 shrink-0" style={{ color: "var(--fg-secondary)" }}>
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
-          </div>
-        </div>
-      )}
+    <div>
+      <PageHeader
+        title="API Keys"
+        description="Manage authentication keys for your Switchboard environments."
+        actions={
+          <Button variant="primary" icon="add" onClick={() => { setShowCreate(true); setCreatedKey(null); }}>
+            Create key
+          </Button>
+        }
+      />
 
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-[30px] leading-[36px] tracking-[-0.02em] font-semibold">API Keys</h2>
-          <p className="text-[14px] leading-[20px] mt-1" style={{ color: "var(--fg-secondary)" }}>Manage authentication keys for your Switchboard environments.</p>
-        </div>
-        <button
-          onClick={() => { setShowCreate(true); setCreatedKey(null); }}
-          className="t-btn text-[14px] leading-[20px] font-medium px-4 py-2 rounded flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
-        >
-          <span className="material-symbols-outlined text-[18px]">add</span>
-          Create Key
-        </button>
-      </div>
-
-      {/* Create key form */}
-      {showCreate && !createdKey && (
-        <form onSubmit={handleCreate} className="t-card rounded-lg p-4 space-y-4">
-          <div>
-            <label className="font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase block mb-1" style={{ color: "var(--fg-secondary)" }}>Key name</label>
-            <input
-              value={newKeyName}
-              onChange={(e) => setNewKeyName(e.target.value)}
-              className="t-input w-full rounded px-3 py-2 text-[14px]"
-              placeholder="e.g. production-web, staging-backend"
-              required
-              autoFocus
-            />
-          </div>
-
-          {/* STT Configuration */}
-          <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
-            <div className="flex items-center gap-2 mb-3">
-              <span className="material-symbols-outlined text-[14px]" style={{ color: "var(--fg-muted)" }}>graphic_eq</span>
-              <span className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>STT Configuration</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-[11px] block mb-1" style={{ color: "var(--fg-muted)" }}>Engine</label>
-                <div className="flex border rounded p-0.5" style={{ background: "var(--code-bg)", borderColor: "var(--border)" }}>
-                  <button type="button" onClick={() => setNewSttEngine("sensevoice")} className={`flex-1 py-1.5 rounded text-[11px] font-[family-name:var(--font-mono)] transition`} style={newSttEngine === "sensevoice" ? { background: "var(--accent)", color: "#fff" } : { color: "var(--fg-muted)" }}>SenseVoice</button>
-                  <button type="button" onClick={() => setNewSttEngine("whisper")} className={`flex-1 py-1.5 rounded text-[11px] font-[family-name:var(--font-mono)] transition`} style={newSttEngine === "whisper" ? { background: "var(--accent)", color: "#fff" } : { color: "var(--fg-muted)" }}>Whisper</button>
-                </div>
-              </div>
-              <div>
-                <label className="text-[11px] block mb-1" style={{ color: "var(--fg-muted)" }}>Language</label>
-                <select value={newSttLang} onChange={(e) => setNewSttLang(e.target.value)} className="t-input w-full rounded px-2 py-1.5 text-[12px] font-[family-name:var(--font-mono)]">
-                  <option value="auto">Auto-detect</option>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="mr">Marathi</option>
-                  <option value="ja">Japanese</option>
-                  <option value="zh">Chinese</option>
-                  <option value="ko">Korean</option>
-                  <option value="es">Spanish</option>
-                  <option value="fr">French</option>
-                  <option value="de">German</option>
-                  <option value="ar">Arabic</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] block mb-1" style={{ color: "var(--fg-muted)" }}>Translate to</label>
-                <select value={newSttTarget} onChange={(e) => setNewSttTarget(e.target.value)} className="t-input w-full rounded px-2 py-1.5 text-[12px] font-[family-name:var(--font-mono)]">
-                  <option value="">None</option>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="mr">Marathi</option>
-                  <option value="es">Spanish</option>
-                  <option value="fr">French</option>
-                  <option value="de">German</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex gap-2">
-            <button type="submit" disabled={creating} className="t-btn text-[14px] font-medium px-4 py-2 rounded flex items-center gap-2 disabled:opacity-50">
-              {creating && <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>}
-              {creating ? "Creating..." : "Create key"}
-            </button>
-            <button type="button" onClick={() => setShowCreate(false)} className="t-btn-ghost text-[14px] px-4 py-2 rounded transition-colors">Cancel</button>
-          </div>
-        </form>
-      )}
-
-      {/* Keys table */}
-      <div className="t-card rounded-xl overflow-hidden flex flex-col">
-        <div className="px-4 py-2 border-b flex justify-between items-center" style={{ borderColor: "var(--border)", background: "var(--bg-muted)" }}>
-          <h3 className="text-[12px] leading-[18px] font-semibold">Active Keys</h3>
-          <div className="relative">
-            <span className="material-symbols-outlined absolute left-2 top-1/2 -translate-y-1/2 text-[16px]" style={{ color: "var(--fg-secondary)" }}>search</span>
-            <input
+      <div className="flex flex-col gap-6">
+      {/* Keys list */}
+      <Card padded={false} className="overflow-hidden">
+        <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <CardHeader
+            title="Keys"
+            description={loading ? "Loading…" : `${activeCount} active of ${keyList.length} total`}
+          />
+          <div className="w-full sm:w-[260px]">
+            <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="t-input rounded text-[12px] pl-8 pr-2 py-1 w-[200px] font-[family-name:var(--font-mono)]"
-              placeholder="Search keys..."
+              icon="search"
+              inputSize="sm"
+              placeholder="Search keys"
+              aria-label="Search keys"
               type="text"
             />
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
-                <th className="py-2 px-4 font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Name</th>
-                <th className="py-2 px-4 font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Key Prefix</th>
-                <th className="py-2 px-4 font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Allowed Models</th>
-                <th className="py-2 px-4 font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase" style={{ color: "var(--fg-secondary)" }}>Status</th>
-                <th className="py-2 px-4 font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold uppercase text-right" style={{ color: "var(--fg-secondary)" }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody className="text-[14px] leading-[20px] divide-y divide-[#262626]">
-              {loading ? (
-                <tr><td colSpan={5} className="px-4 py-10 text-center" style={{ color: "var(--fg-muted)" }}>
-                  <svg className="animate-spin h-5 w-5 mx-auto mb-2" style={{ color: "var(--fg-muted)" }} viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-                  Loading keys...
-                </td></tr>
-              ) : filteredKeys.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-10 text-center" style={{ color: "var(--fg-muted)" }}>
-                  {searchQuery ? "No keys match your search." : "No API keys yet. Create one to get started."}
-                </td></tr>
-              ) : filteredKeys.map((k) => (
-                <tr key={k.id} className={`hover:bg-white/5 transition-colors group ${k.status !== "active" ? "opacity-60" : ""}`}>
-                  <td className="py-3 px-4">
-                    <div className={`font-medium ${k.status !== "active" ? "line-through" : ""}`} style={k.status !== "active" ? { textDecorationColor: "var(--fg-muted)" } : undefined}>{k.name}</div>
-                    <div className="text-[12px] leading-[18px] mt-0.5" style={{ color: "var(--fg-secondary)" }}>
-                      {k.status !== "active" ? "Revoked" : "Created"} {new Date(k.created_at).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}
+
+        {loading ? (
+          <div className="space-y-3 border-t border-line p-5 sm:px-6" aria-label="Loading keys">
+            {[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}
+          </div>
+        ) : filteredKeys.length === 0 ? (
+          <div className="border-t border-line">
+            {searchQuery ? (
+              <EmptyState compact icon="search" title="No keys match your search" description={`Nothing is named like “${searchQuery}”.`} />
+            ) : (
+              <EmptyState
+                icon="vpn_key"
+                title="No API keys yet"
+                description="Create one to get started. You'll use it as the Bearer token for /v1 requests."
+                action={
+                  <Button variant="primary" icon="add" onClick={() => { setShowCreate(true); setCreatedKey(null); }}>
+                    Create key
+                  </Button>
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Desktop / tablet table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-y border-line bg-surface-2 text-[12.5px] text-fg-3">
+                    <th scope="col" className="px-6 py-2.5 font-medium">Name</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Key prefix</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Allowed models</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                    <th scope="col" className="px-6 py-2.5 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line text-[14px]">
+                  {filteredKeys.map((k) => (
+                    <tr key={k.id} className={cx("transition-colors hover:bg-surface-2/60", k.status !== "active" && "opacity-60")}>
+                      <td className="px-6 py-3.5">
+                        <div className={cx("font-medium text-fg", k.status !== "active" && "line-through decoration-fg-3")}>{k.name}</div>
+                        <div className="mt-0.5 text-[12.5px] text-fg-3">{createdLabel(k)}</div>
+                      </td>
+                      <td className="px-3 py-3.5">
+                        <code className="code-surface rounded-md px-1.5 py-0.5 text-[12.5px]">{k.key_prefix}</code>
+                      </td>
+                      <td className="px-3 py-3.5"><ModelChips models={k.models_allowed} /></td>
+                      <td className="px-3 py-3.5"><StatusBadge status={k.status} /></td>
+                      <td className="px-6 py-3.5 text-right">{revokeButton(k)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile cards */}
+            <ul className="divide-y divide-line border-t border-line md:hidden">
+              {filteredKeys.map((k) => (
+                <li key={k.id} className={cx("flex flex-col gap-3 px-5 py-4", k.status !== "active" && "opacity-60")}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className={cx("truncate font-medium text-fg", k.status !== "active" && "line-through decoration-fg-3")}>{k.name}</div>
+                      <div className="mt-0.5 text-[12.5px] text-fg-3">{createdLabel(k)}</div>
                     </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-2">
-                      <code className="font-[family-name:var(--font-mono)] text-[11px] leading-[16px] px-1 py-0.5 rounded border" style={{ color: "var(--fg-secondary)", background: "var(--code-bg)", borderColor: "var(--border)" }}>{k.key_prefix}</code>
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex flex-wrap gap-1">
-                      {k.models_allowed.map((m) => (
-                        <span key={m} className="font-[family-name:var(--font-mono)] text-[11px] px-2 py-0.5 rounded-full border" style={{ background: "var(--bg-emphasis)", borderColor: "var(--border-hover)" }}>{m}</span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className={`inline-flex items-center gap-1.5 font-[family-name:var(--font-mono)] text-[10px] leading-[12px] tracking-[0.05em] font-bold px-2 py-1 rounded ${
-                      k.status === "active"
-                        ? "text-[#4ade80] bg-[#4ade80]/10"
-                        : "text-[#ffb4ab] bg-[#ffb4ab]/10"
-                    }`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${k.status === "active" ? "bg-[#4ade80]" : "bg-[#ffb4ab]"}`} />
-                      {k.status === "active" ? "Active" : "Revoked"}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    {k.status === "active" ? (
-                      <button
-                        onClick={() => handleRevoke(k.id)}
-                        className="hover:text-[#ffb4ab] transition-colors text-[12px] border border-transparent hover:border-[#ffb4ab]/30 px-2 py-1 rounded"
-                        style={{ color: "var(--fg-secondary)" }}
-                      >
-                        Revoke
-                      </button>
-                    ) : (
-                      <span className="text-[12px]" style={{ color: "var(--fg-muted)" }}>Delete</span>
-                    )}
-                  </td>
-                </tr>
+                    <StatusBadge status={k.status} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="code-surface rounded-md px-1.5 py-0.5 text-[12.5px]">{k.key_prefix}</code>
+                    <ModelChips models={k.models_allowed} />
+                  </div>
+                  <div>{revokeButton(k)}</div>
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </ul>
+          </>
+        )}
+      </Card>
+
+      {/* Guidance */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader
+            icon="shield"
+            title="Security best practices"
+            description="Never expose your live API keys in client-side code. Use environment variables and proxy requests through your backend. Rotate keys periodically or if you suspect a leak."
+          />
+          <div className="mt-4 pl-12">
+            <ButtonLink href="/dashboard/docs#authentication" variant="secondary" size="sm" iconRight="arrow_forward">
+              Read documentation
+            </ButtonLink>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader
+            icon="tune"
+            title="Need finer control?"
+            description="Enterprise plans include IP whitelisting, usage quotas per key, and detailed audit logs."
+          />
+          <div className="mt-4 pl-12">
+            <Button variant="secondary" size="sm">Upgrade plan</Button>
+          </div>
+        </Card>
+      </div>
       </div>
 
-      {/* Bottom info cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="t-card rounded-lg p-4">
-          <div className="flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] mt-0.5" style={{ color: "var(--accent)" }}>shield</span>
-            <div>
-              <h3 className="text-[14px] leading-[20px] font-semibold">Security Best Practices</h3>
-              <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>Never expose your live API keys in client-side code. Use environment variables and proxy requests through your backend. Rotate keys periodically or if you suspect a leak.</p>
-              <a href="#" className="t-link text-[12px] mt-2 inline-flex items-center gap-1">
-                Read documentation <span className="text-sm">→</span>
-              </a>
+      {/* Create key */}
+      <Dialog
+        open={showCreate && !createdKey}
+        onClose={closeCreate}
+        dismissible={!creating}
+        icon="vpn_key"
+        size="lg"
+        title="Create API key"
+        description="Name the key after where it will be used. You'll see the full key once, right after it's created."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowCreate(false)} disabled={creating}>Cancel</Button>
+            <Button variant="primary" type="submit" form="create-key-form" loading={creating}>
+              {creating ? "Creating…" : "Create key"}
+            </Button>
+          </>
+        }
+      >
+        <form id="create-key-form" onSubmit={handleCreate} className="flex flex-col gap-5">
+          <Field label="Key name" required hint="For example production-web or staging-backend.">
+            {({ id, describedBy }) => (
+              <Input
+                id={id}
+                aria-describedby={describedBy}
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                placeholder="e.g. production-web, staging-backend"
+                required
+                data-autofocus
+              />
+            )}
+          </Field>
+
+          <fieldset className="rounded-2xl border border-line bg-surface-2/50 p-4">
+            <legend className="flex items-center gap-2 px-1 text-[13px] font-medium text-fg">
+              <Icon name="graphic_eq" size={14} className="text-fg-3" />
+              Speech-to-text defaults
+            </legend>
+            <div className="mt-1 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Field label="Engine">
+                <Segmented
+                  ariaLabel="Engine"
+                  size="sm"
+                  value={newSttEngine}
+                  onChange={setNewSttEngine}
+                  className="w-full [&>button]:flex-1 [&>button]:justify-center"
+                  items={[
+                    { value: "sensevoice", label: "SenseVoice" },
+                    { value: "whisper", label: "Whisper" },
+                  ]}
+                />
+              </Field>
+              <Field label="Language">
+                {({ id }) => (
+                  <Select id={id} value={newSttLang} onChange={(e) => setNewSttLang(e.target.value)}>
+                    <option value="auto">Auto-detect</option>
+                    <option value="en">English</option>
+                    <option value="hi">Hindi</option>
+                    <option value="mr">Marathi</option>
+                    <option value="ja">Japanese</option>
+                    <option value="zh">Chinese</option>
+                    <option value="ko">Korean</option>
+                    <option value="es">Spanish</option>
+                    <option value="fr">French</option>
+                    <option value="de">German</option>
+                    <option value="ar">Arabic</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label="Translate to">
+                {({ id }) => (
+                  <Select id={id} value={newSttTarget} onChange={(e) => setNewSttTarget(e.target.value)}>
+                    <option value="">None</option>
+                    <option value="en">English</option>
+                    <option value="hi">Hindi</option>
+                    <option value="mr">Marathi</option>
+                    <option value="es">Spanish</option>
+                    <option value="fr">French</option>
+                    <option value="de">German</option>
+                  </Select>
+                )}
+              </Field>
             </div>
-          </div>
-        </div>
-        <div className="t-card rounded-lg p-4">
-          <h3 className="text-[14px] leading-[20px] font-semibold">Need finer control?</h3>
-          <p className="text-[12px] leading-[18px] mt-1" style={{ color: "var(--fg-secondary)" }}>Enterprise plans include IP whitelisting, usage quotas per key, and detailed audit logs.</p>
-          <button className="t-btn-ghost mt-3 text-[12px] px-3 py-1.5 rounded transition-colors">
-            Upgrade Plan
-          </button>
-        </div>
-      </div>
+          </fieldset>
+        </form>
+      </Dialog>
+
+      {/* Save the new key: only closes through the explicit button */}
+      <Dialog
+        open={!!createdKey}
+        onClose={closeCreated}
+        dismissible={false}
+        hideClose
+        icon="info"
+        size="xl"
+        title="Save your new API key"
+        description="For security reasons, this key won't be shown again. Please copy it immediately."
+        footer={
+          <Button variant="primary" icon="check" onClick={() => setCreatedKey(null)}>
+            I&apos;ve saved my key
+          </Button>
+        }
+      >
+        {createdKey && (
+          <>
+            <div className="code-surface flex items-center gap-3 rounded-xl py-1.5 pl-4 pr-1.5">
+              <code className="min-w-0 flex-1 truncate text-[14px]" title={createdKey}>{createdKey}</code>
+              <Button variant={keyCopied ? "subtle" : "primary"} size="sm" icon={keyCopied ? "check" : "content_copy"} onClick={copyKey}>
+                {keyCopied ? "Copied" : "Copy key"}
+              </Button>
+            </div>
+            <Notice tone="warning" className="mt-3">
+              Store it in a secret manager or environment variable, not in client-side code.
+            </Notice>
+            <div className="mt-6 text-[13px] font-medium text-fg">Try it now</div>
+            <p className="mt-0.5 text-[13px] text-fg-3">These snippets already include your new key.</p>
+            <CodeSnippets apiKey={createdKey} />
+          </>
+        )}
+      </Dialog>
+
+      {/* Revoke confirmation */}
+      <Dialog
+        open={!!revokeTarget}
+        onClose={closeRevoke}
+        dismissible={!revoking}
+        icon="link_off"
+        tone="danger"
+        size="sm"
+        title="Revoke this key?"
+        description={
+          <>
+            Apps using <span className="font-medium text-fg">{revokeTarget?.name}</span> will stop working immediately.
+            This cannot be undone.
+          </>
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRevokeTarget(null)} disabled={revoking} data-autofocus>Cancel</Button>
+            <Button variant="danger" loading={revoking} onClick={() => revokeTarget && handleRevoke(revokeTarget.id)}>
+              Revoke key
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
